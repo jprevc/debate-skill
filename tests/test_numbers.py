@@ -22,7 +22,7 @@ def evidence(eid: str, quote: str, context: str = "", result: str = "passed") ->
 
 
 def found(sentence: str, quote: str) -> bool:
-    return numcheck.matches(numcheck.numbers(sentence)[0], numcheck.numbers(quote, quantities_only=False))
+    return numcheck.number_matches_pool(numcheck.find_numbers(sentence)[0], numcheck.find_numbers(quote, quantities_only=False))
 
 
 class Matching(unittest.TestCase):
@@ -43,7 +43,7 @@ class Matching(unittest.TestCase):
     def test_references_are_not_quantities(self) -> None:
         text = ("Under Art. 25 ZRLI, in U-I-79/25 (decided 6:3) on 1 March 2026, for 2024-25, 25. in 26. člen, "
                 "see E-PRO-A-012 and para. 37 of Table 1.1")
-        self.assertEqual(numcheck.numbers(text), [])
+        self.assertEqual(numcheck.find_numbers(text), [])
 
 
 class Prose(unittest.TestCase):
