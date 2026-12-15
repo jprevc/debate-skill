@@ -82,7 +82,7 @@ def bill_articles(lines):
     bodies = [text[m.end():(heads[k + 1].start() if k + 1 < len(heads) else len(text))] for k, m in enumerate(heads)]
     # a part or section heading ("TRETJI DEL", "2. ZAKON O DAVKIH") closes the body of the article before it
     tail = re.compile(r"(?:\s+(?:\d+\.\s+)?[A-ZČŠŽ]{2,}(?:[ ,]+[A-ZČŠŽ]{1,}\.?)+)+\s*$")
-    return [(m[1], tail.sub("", b).strip()) for m, b in zip(heads, bodies)]
+    return [(m[1], tail.sub("", b).strip()) for m, b in zip(heads, bodies, strict=True)]
 
 
 def act_name(s):
@@ -156,7 +156,7 @@ def _numbered(text):
     if not starts:
         return [text] if text else []
     head = [text[:starts[0]].strip()] if starts[0] else []
-    return head + [text[a:b].strip() for a, b in zip(starts, starts[1:] + [len(text)])]
+    return head + [text[a:b].strip() for a, b in zip(starts, starts[1:] + [len(text)], strict=True)]
 
 
 def _new_article(text):
@@ -296,7 +296,7 @@ def apply_amendment(body, law):
             scope, s = "title", s[m.end():]
         s = re.sub(r"^se ", "", s)
 
-        def edit(old, new):
+        def edit(old, new, art=art, scope=scope):
             if scope == "title":
                 art.title = "(" + _replace_text(art.title.strip("()"), old, new, "title") + ")"
                 return
@@ -341,7 +341,7 @@ def apply_amendment(body, law):
             olds, news = _ordinals(m[1]), _ordinals(m[2])
             if len(olds) != len(news):
                 raise Unparsed(f"can't read the renumbering: {s[:80]}")
-            renumberings.setdefault(target, []).extend(zip(olds, news))
+            renumberings.setdefault(target, []).extend(zip(olds, news, strict=True))
             continue
         raise Unparsed(f"phrasing not handled: {s[:100]}")
     for num, art in edited.items():
