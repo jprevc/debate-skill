@@ -888,7 +888,7 @@ def cmd_show(a: argparse.Namespace) -> None:
         print(out)
 
 
-def _trim(text: str, start_at: str | None, end_after: str | None) -> str:
+def _trim(text: str, *, start_at: str | None = None, end_after: str | None = None) -> str:
     if start_at:
         p = text.find(start_at)
         if p < 0:
@@ -910,8 +910,8 @@ def cmd_quote(a: argparse.Namespace) -> None:
     if out.exists() and not a.force:
         sys.exit(f"{out} exists; pick the next free ID (or --force to overwrite your own file)")
     quote_paras = lines[s - 1:e]
-    quote_paras[0] = _trim(quote_paras[0], a.start_at, None)
-    quote_paras[-1] = _trim(quote_paras[-1], None, a.end_after)
+    quote_paras[0] = _trim(quote_paras[0], start_at=a.start_at)
+    quote_paras[-1] = _trim(quote_paras[-1], end_after=a.end_after)
     before = lines[max(0, s - 1 - a.context):s - 1]
     after = lines[e:e + a.context]
     meta_file = path.with_suffix(".json")
