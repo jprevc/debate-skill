@@ -17,6 +17,7 @@ Prints problems one per line, like report_html.py:
   FIGURE   a figure the short report shows is malformed (the checks of report_html.py)
 Exit code 0 always.
 """
+import contextlib
 import html
 import json
 import os
@@ -209,7 +210,7 @@ def check_mirror(original, translated, name):
         problems.append(f"SHORT {name}: sections {kt}, but report-short.md has {ks}")
     if len(a) != len(b):
         problems.append(f"SHORT {name}: {len(b)} cards, but report-short.md has {len(a)}")
-    for i, (x, y) in enumerate(zip(a, b), 1):
+    for i, (x, y) in enumerate(zip(a, b, strict=False), 1):
         if x != y:
             problems.append(f"SHORT {name}: card {i} cites {', '.join(sorted(set(y) ^ set(x)))} differently from report-short.md")
 
@@ -346,10 +347,8 @@ def scale_max(cards):
         for x in c.get("Scale", "").split("·"):
             m = re.match(r"^.+?\s+(-?[\d.,]+)$", x.strip())
             if m:
-                try:
+                with contextlib.suppress(ValueError):
                     top = max(top, num(m.group(1)))
-                except ValueError:
-                    pass
     return top or 1
 
 

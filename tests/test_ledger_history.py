@@ -16,6 +16,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "debate" / "scripts"
 LEDGER = SCRIPTS / "ledger.py"
 sys.path.insert(0, str(SCRIPTS))
 import evidence  # noqa: E402
+
 EV = "---\nadded_by: PRO\ntitle: t\npublisher: p\n---\n\n## Quote\n\nq\n"
 
 

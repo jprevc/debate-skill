@@ -397,8 +397,8 @@ def cmd_fetch(a):
     print_hits(lines, a.keywords, a.max)
     if info.get("links"):
         ks = [norm(k, True) for k in a.keywords]
-        links = [l for l in info["links"]
-                 if DOC_LINK.search(l[1]) or any(k in norm(l[0] + " " + l[1], True) for k in ks)]
+        links = [link for link in info["links"]
+                 if DOC_LINK.search(link[1]) or any(k in norm(link[0] + " " + link[1], True) for k in ks)]
         print(f"== document links and links matching the keywords ({len(links)}{', first 25 shown' if len(links) > 25 else ''}); fetch one to read it:")
         for text, href in links[:25]:
             print(f"  {text[:80] or '(no text)'} -> {href}")
@@ -499,12 +499,13 @@ def _px_query(selections):
 
 def _px_rows(raw, ctype):
     """CSV -> one self-describing paragraph per row: 'COL: value | COL: value | …'."""
-    import csv, io
+    import csv
+    import io
     rows = list(csv.reader(io.StringIO(_decode(raw, ctype))))
     if not rows:
         return []
     head = rows[0]
-    return [" | ".join(head)] + [" | ".join(f"{h}: {v}" for h, v in zip(head, r)) for r in rows[1:]]
+    return [" | ".join(head)] + [" | ".join(f"{h}: {v}" for h, v in zip(head, r, strict=False)) for r in rows[1:]]
 
 
 def px_fetch_to_cache(folder, url, query, refresh=False):
@@ -553,7 +554,7 @@ def _pxweb(a):
         if len(a.args) == 1:
             print(d.get("title", ""))
             for v in d["variables"]:
-                pairs = [f"{c}={t}" for c, t in zip(v["values"], v["valueTexts"])]
+                pairs = [f"{c}={t}" for c, t in zip(v["values"], v["valueTexts"], strict=False)]
                 more = f" … (+{len(pairs) - 8}; list with: pxweb meta {a.args[0]} {v['code']})" if len(pairs) > 8 else ""
                 tags = "".join([" [time]" if v.get("time") else "", " [can omit]" if v.get("elimination") else ""])
                 print(f"{v['code']} — {v['text']}{tags}: {'; '.join(pairs[:8])}{more}")
@@ -562,7 +563,7 @@ def _pxweb(a):
             if not v:
                 sys.exit(f"no variable {a.args[1]}")
             kw = norm(" ".join(a.args[2:]), True)
-            for c, t in zip(v["values"], v["valueTexts"]):
+            for c, t in zip(v["values"], v["valueTexts"], strict=False):
                 if kw in norm(t, True):
                     print(f"{c}={t}")
     else:  # fetch
@@ -614,7 +615,7 @@ def _openalex(path, params):
             except ValueError:
                 body = {}
             if body.get("reason") == "daily_budget" or body.get("error") == "not_enough_credits":
-                raise BudgetSpent(e.headers.get("X-RateLimit-Reset"))
+                raise BudgetSpent(e.headers.get("X-RateLimit-Reset")) from e
             if attempt == 3:  # a per-second limit: wait as told, then retry
                 raise
             import time
@@ -773,9 +774,9 @@ def _run_data_script(script):
     last = next((ln for ln in reversed(r.stdout.splitlines()) if ln.strip()), "")
     try:
         out = json.loads(last)
-    except json.JSONDecodeError:
+    except json.JSONDecodeError as e:
         raise RuntimeError("the script's last line of output is not JSON: end it with "
-                           "print(json.dumps({'title': …, 'url': …, 'rows': rows}, ensure_ascii=False))")
+                           "print(json.dumps({'title': …, 'url': …, 'rows': rows}, ensure_ascii=False))") from e
     rows = out.get("rows") if isinstance(out, dict) else None
     if not rows or not isinstance(rows, list) or not all(isinstance(x, dict) for x in rows):
         raise RuntimeError("the JSON needs 'rows': a non-empty list of objects, one per data row")
@@ -998,7 +999,7 @@ def cmd_archive(a):
                 continue
         for f in evs:
             text = f.read_text(encoding="utf-8")
-            f.write_text(re.sub(r"\A(---\n.*?\n)(---\n)", lambda m: f"{m[1]}archive_url: {snapshot}\n{m[2]}",
+            f.write_text(re.sub(r"\A(---\n.*?\n)(---\n)", lambda m: f"{m[1]}archive_url: {snapshot}\n{m[2]}",  # noqa: B023 - called at once, within this iteration
                                 text, count=1, flags=re.S), encoding="utf-8")
             saved += 1
         print(f"{snapshot}  {', '.join(f.stem for f in evs)}")
@@ -1102,10 +1103,10 @@ def _calc_inputs(folder, operands, at=None, strict=False):
             hits = []
             words = re.compile(r"\s+".join(map(re.escape, phrase.split())), re.I) if phrase else None
             for name in ("Quote", "Context"):
-                body = numcheck.section(text, name)
+                body = numcheck.section(text, name)  # noqa: B023 - passages() is only called within this loop iteration
                 spots = [(m.start(), m.end()) for m in words.finditer(body)] if words else []
                 for n in numcheck.numbers(body, quantities_only=False):
-                    if not any(abs(pv) == v or abs(pv) * n.scale == v for pv, _ in n.values):
+                    if not any(abs(pv) == v or abs(pv) * n.scale == v for pv, _ in n.values):  # noqa: B023 - same: called within this iteration
                         continue
                     # 0 when the phrase contains the number, else how far the number stands from the phrase
                     dist = min((0 if a <= n.start < b else min(abs(a - n.start), abs(b - n.start)) for a, b in spots),

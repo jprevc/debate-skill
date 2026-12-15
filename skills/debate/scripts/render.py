@@ -11,6 +11,7 @@ Called by evidence.py fetch --render. Uses Playwright's own browser if installed
 Chromium already in ~/.cache/ms-playwright, otherwise asks for `playwright install chromium-headless-shell`.
 """
 import argparse
+import contextlib
 import json
 import sys
 from pathlib import Path
@@ -51,10 +52,8 @@ def main():
         ctx = browser.new_context(user_agent=UA, ignore_https_errors=True, locale="sl-SI")
         page = ctx.new_page()
         resp = page.goto(a.url, wait_until="domcontentloaded", timeout=60_000)
-        try:
+        with contextlib.suppress(Error):
             page.wait_for_load_state("networkidle", timeout=20_000)
-        except Error:
-            pass
         page.wait_for_timeout(a.wait_ms)
         # Plain links, plus links opened from onclick="window.open('…')" (e.g. dz-rs.si attachments).
         links = page.eval_on_selector_all("a[href], [onclick]", """els => els.flatMap(e => {

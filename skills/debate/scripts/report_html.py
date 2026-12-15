@@ -46,8 +46,8 @@ Exit code 0 always.
 import html
 import json
 import math
-import re
 import os
+import re
 import sys
 import urllib.parse
 from pathlib import Path
@@ -55,8 +55,16 @@ from pathlib import Path
 import markdown
 
 sys.path.insert(0, str(Path(__file__).parent))
-from ledger import CID, CLAIM_RE, EID, FILE_RE, audit_field, frontmatter, parse_confrontation  # noqa: E402
 import numcheck  # noqa: E402
+from ledger import (  # noqa: E402
+    CID,
+    CLAIM_RE,
+    EID,
+    FILE_RE,
+    audit_field,
+    frontmatter,
+    parse_confrontation,
+)
 
 SIDES = ("PRO", "CON")
 TIERS = ("A", "B", "C", "D")
@@ -316,7 +324,7 @@ def unmet_requests(state_text):
         if all(set(c.strip()) <= set("-: ") for c in cells):
             continue
         r = {k: "" for k in REQ_COLS.values()}
-        r.update({k: c.strip() for k, c in zip(keys, cells) if k})
+        r.update({k: c.strip() for k, c in zip(keys, cells, strict=False) if k})
         r["ids"] = [i.strip() for i in re.sub(r"\s*\(merged\)\s*$", "", r["ids"], flags=re.I).split("+")]
         # the status is read by its leading word, in any case: "Fulfilled", "unavailable (user declined)";
         # the older "fulfilled (partial)" means partial
@@ -587,7 +595,7 @@ def check_figure(f, ev):
                 problems.append(f"FIGURE {fid}: series '{s.get('name')}' needs one evidence entry per value")
                 ok = False
             ids = [i for e in evl for i in ev_ids(e)]
-            for v, e in zip(s.get("values", []), evl):
+            for v, e in zip(s.get("values", []), evl, strict=False):
                 if v is not None and not ev_ids(e):
                     problems.append(f"FIGURE {fid}: a value in '{s.get('name')}' cites no Evidence")
         else:
@@ -632,7 +640,7 @@ def check_values(f, ev):
             calcs += ev[i]["calc_result"]
     for s in f["series"]:
         if f["type"] == "bar":
-            pairs = [(v, ev_ids(e)) for v, e in zip(s.get("values", []), s.get("evidence", []))]
+            pairs = [(v, ev_ids(e)) for v, e in zip(s.get("values", []), s.get("evidence", []), strict=False)]
         else:
             pairs = [(p[1], ev_ids(s.get("evidence"))) for p in s.get("points", []) if len(p) > 1]
         for v, ids in pairs:
@@ -738,21 +746,21 @@ def line_chart(f):
     xs = [p[0] for s in series for p in s["points"]]
     ys = [p[1] for s in series for p in s["points"]]
     xt, yt = nice_ticks(min(xs), max(xs), 6), nice_ticks(min(ys + [0]), max(ys))
-    W, H, l, t, b = 680, 320, 56, 10, 44
+    W, H, left, t, b = 680, 320, 56, 10, 44
     r = 24 + 7 * max(len(s["name"]) for s in series) if len(series) <= 4 else 24
-    X = lambda v: l + (W - l - r) * (v - xt[0]) / (xt[-1] - xt[0])  # noqa: E731
+    X = lambda v: left + (W - left - r) * (v - xt[0]) / (xt[-1] - xt[0])  # noqa: E731
     Y = lambda v: t + (H - t - b) * (1 - (v - yt[0]) / (yt[-1] - yt[0]))  # noqa: E731
     out = [f'<svg viewBox="0 0 {W} {H}" role="img" class="chart" aria-label="{esc(f["title"])}">']
     for v in yt:
-        out.append(f'<line x1="{l}" x2="{W - r}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" class="grid"/>'
-                   f'<text x="{l - 6}" y="{Y(v) + 4:.1f}" class="tick" text-anchor="end">{fmt(v)}</text>')
+        out.append(f'<line x1="{left}" x2="{W - r}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" class="grid"/>'
+                   f'<text x="{left - 6}" y="{Y(v) + 4:.1f}" class="tick" text-anchor="end">{fmt(v)}</text>')
     for v in xt:
         out.append(f'<text x="{X(v):.1f}" y="{H - b + 16}" class="tick" text-anchor="middle">{fmt(v)}</text>')
-    out.append(f'<line x1="{l}" x2="{W - r}" y1="{Y(yt[0]):.1f}" y2="{Y(yt[0]):.1f}" class="axis"/>')
+    out.append(f'<line x1="{left}" x2="{W - r}" y1="{Y(yt[0]):.1f}" y2="{Y(yt[0]):.1f}" class="axis"/>')
     if f.get("x_label"):
-        out.append(f'<text x="{(l + W - r) / 2}" y="{H - 6}" class="tick" text-anchor="middle">{esc(f["x_label"])}</text>')
+        out.append(f'<text x="{(left + W - r) / 2}" y="{H - 6}" class="tick" text-anchor="middle">{esc(f["x_label"])}</text>')
     if f.get("y_label"):
-        out.append(f'<text x="{l}" y="{t - 0}" class="tick" dy="-0" transform="translate(-44 {H / 2}) rotate(-90 {l} {t})" text-anchor="middle">{esc(f["y_label"])}</text>')
+        out.append(f'<text x="{left}" y="{t - 0}" class="tick" dy="-0" transform="translate(-44 {H / 2}) rotate(-90 {left} {t})" text-anchor="middle">{esc(f["y_label"])}</text>')
     ends = []
     for si, s in enumerate(series):
         pts = sorted(s["points"])
@@ -773,7 +781,7 @@ def line_chart(f):
         ends.sort()
         for i in range(1, len(ends)):
             ends[i][0] = max(ends[i][0], ends[i - 1][0] + 15)
-        for i, (yl, xe, name, col) in enumerate(ends):
+        for yl, xe, name, _col in ends:
             ye = Y([p for s in series if s["name"] == name for p in sorted(s["points"])][-1][1])
             out.append(f'<line x1="{xe + 6:.1f}" y1="{ye:.1f}" x2="{W - r + 8}" y2="{yl:.1f}" class="leader"/>'
                        f'<text x="{W - r + 12}" y="{yl + 4:.1f}" class="lab">{esc(name)}</text>')
