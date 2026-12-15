@@ -115,7 +115,7 @@ Mark each Stage `running` in `state.md` when you dispatch it, `outputs-done` whe
 | **6 Confrontation** | `editor.md` and `checker.md`, in the loop below | n/a |
 
 **Audit batches:**
-- The Evidence Audit covers every Evidence file, including `E-PRIMARY-*` and `E-USER-*`. The Rejoinder Audit covers every Evidence file that no `3-audit-batch-*.md` lists. Go by the batch files, never by what an `## Audit` section contains: Advocates sometimes write in it.
+- The Evidence Audit covers every Evidence file, including `E-PRIMARY-*` and `E-USER-*`. A batch of `E-PRIMARY` calcs made at Finish after Judgment is audited the same way. The Rejoinder Audit covers every Evidence file that no `3-audit-batch-*.md` lists. Go by the batch files, never by what an `## Audit` section contains: Advocates sometimes write in it.
 - Batch each group's Evidence together where you can.
 - After the batches return, write `3-audit.md`. It holds a table of counts per Side (passed, partial, failed, by tier), then every batch's "Findings worth the Judge's attention", copied verbatim, then links to the batch files. A Rejoinder Audit appends its own section to `3-audit.md`.
 - Before writing `3-audit.md`, run the ledger and settle every `TIERMIX`: pick one tier for the source from the domain list in `motion.md`, set it in each listed Evidence file's `Source Tier` line, keep each Auditor's reasoning in Notes, and log the decision in `state.md`. Settle every `BADAUDIT` too: send the listed Evidence back to its batch's Auditor to correct the fields. Then tally the `Result` lines.
@@ -161,11 +161,19 @@ After every Stage, in this order:
 
 ## Finish
 
-When Stage 6 is done or skipped, update `README.md`: the status line ("finished", the date, how many Evidence Requests are still unmet: `open`, `partial` or `unavailable`), the Report rows, and the Dimension count and groups if they changed. Then give the user:
+When Stage 6 is done or skipped, update `README.md`: the status line ("finished", the date, how many Evidence Requests are still unmet: `open`, `partial` or `unavailable`), the Report rows, and the Dimension count and groups if they changed. Then, when the Judge left `FIGURE … computed` lines, clear them. The Judge adds no Evidence, and the charts belong to neither Side, so you make the calcs:
+1. For each line, run `scripts/evidence.py calc` with the Judge's formula, the next free `E-PRIMARY-NNN` id, `--added-by PRIMARY` and a `--method` saying what each input is and why the formula combines them.
+2. Dispatch `auditor.md` on the new calcs, as one batch numbered after the highest `3-audit-batch-*.md`.
+3. Name each calc that passed in its figure's `note`.
+4. Rerun `report_html.py`.
+
+A calc that fails the Audit (or `calc` refuses): correct the figure value or drop it from `figures.json`, rerun `report_html.py`, and list the line in the message below.
+
+Then give the user:
 - the paths to `outputs/report.html` (the Report with charts and the Confrontation tab; it opens offline in a browser), `outputs/report.md` and `outputs/confrontation.md`
 - any Confrontation issue the Checker still reported after round 2; with `no-confrontation`, one line saying the Confrontation was skipped and that resuming the debate adds it
 - the Judge's three-line summary of the main cruxes
-- any `NUMBER` or `FIGURE … computed` line the Judge left, with its reason
+- any `NUMBER` line the Judge left, with its reason, and any `FIGURE … computed` line whose calc failed the Audit, with what you did to the figure
 - every Evidence Request still unmet (`open`, `partial` or `unavailable`), each with its status; `outputs/report.html` lists them too, with what was tried
 
 Then offer a Short Report in one line: a one-page version of the Report with the detail a click away (see Short Report).
