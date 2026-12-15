@@ -16,4 +16,5 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
+      - run: uvx ruff@0.17.7 check .
       - run: uv run --with markdown==3.7 --with pytest==9.2.0 pytest tests
