@@ -50,9 +50,11 @@ import os
 import re
 import sys
 import urllib.parse
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import Any, TypedDict
 
-import markdown
+import markdown  # type: ignore[import-untyped]  # markdown ships no type stubs
 
 sys.path.insert(0, str(Path(__file__).parent))
 import numcheck  # noqa: E402
@@ -70,7 +72,51 @@ SIDES = ("PRO", "CON")
 TIERS = ("A", "B", "C", "D")
 AUDIT = ("passed", "partial", "failed", "not audited")
 STATUS = ("settled", "leaning Pro", "leaning Con", "unsettled")
-problems = []
+problems: list[str] = []
+
+
+class Evidence(TypedDict):
+    """One E-*.md file, as load_evidence reads it."""
+    id: str
+    side: str
+    title: str
+    publisher: str
+    published: str
+    url: str
+    archive_url: str
+    quote: str
+    translation: str
+    tier: str
+    audit: str
+    result: str
+    found: str
+    supports: str
+    cherry: str
+    funder: str
+    notes: str
+    kind: str
+    numbers: list[Any]  # whatever numcheck.evidence_numbers returns
+    calc_result: list[Any]  # whatever numcheck.numbers returns
+
+
+class Claim(TypedDict):
+    side: str
+    type: str
+    pending: bool
+
+
+class Crux(TypedDict):
+    dim: str
+    settled: int
+    factual: list[str]
+    value: int
+
+
+# One Evidence Request row of state.md: text fields keyed by REQ_COLS (plus "missing"), and "ids" as a list of Evidence IDs.
+Request = dict[str, Any]
+
+# A figure as the Judge wrote it in figures.json: parsed JSON, validated by check_figure, so the shape is not known up front.
+Figure = dict[str, Any]
 EVDIR = "evidence"  # the Evidence folder as seen from the page; set in main()
 
 
@@ -78,7 +124,8 @@ EVDIR = "evidence"  # the Evidence folder as seen from the page; set in main()
 # Canonical keys stay English (statuses, audit results, Claim types); T() gives the label.
 # Report markers are parsed in either language: "· Status: leaning Pro" or "· Stanje: v prid strani Za".
 
-STRINGS = {
+# The interface strings mix text, tuples, lists and nested dicts, and are looked up by key at run time.
+STRINGS: dict[str, dict[str, Any]] = {
     "en": {
         "lang": "en", "title_prefix": "Debate Report: ", "kicker": "Debate Report",
         "motion_label": "Motion debated (the proposition the two Sides argued, not a recommendation):",
@@ -204,7 +251,7 @@ LANG_NAMES = {"english": "en", "en": "en", "slovenian": "sl", "slovene": "sl", "
 UI = STRINGS["en"]
 
 
-def T(k):
+def T(k: str) -> Any:  # Any: the value is whatever kind of string table entry k names
     return UI.get(k, k)
 
 
@@ -222,14 +269,14 @@ LABEL_RE = "|".join(sorted(map(re.escape, LABEL_WORDS), key=len, reverse=True))
 
 # ---------- reading the record ----------
 
-def section(text, name):
+def section(text: str, name: str) -> str:
     m = re.search(rf"^## {re.escape(name)}\s*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
     if not m:
         return ""
     return "\n".join(ln[1:].strip() for ln in m.group(1).splitlines() if ln.startswith(">") and ln[1:].strip()).strip()
 
 
-def audit_result(text):
+def audit_result(text: str) -> str:
     found = audit_field(text, "Quote found").lower()
     if not found:
         return "not audited"
@@ -239,7 +286,7 @@ def audit_result(text):
     return infer_result(found, audit_field(text, "Supports"), audit_field(text, "Cherry-picked").lower())
 
 
-def infer_result(found, sup, cherry):
+def infer_result(found: str, sup: str, cherry: str) -> str:
     """Read the verdict out of the free-text fields, by the rule in prompts/auditor.md step 5."""
     # the verdict is the first word after each Claim ID ("CON-C-9 yes: …", "Re PRO-D-11 (Pro) partly");
     # words later in the reason ("(Austria: no maximum)") are not verdicts
@@ -255,8 +302,8 @@ def infer_result(found, sup, cherry):
     return "passed"
 
 
-def load_evidence(folder):
-    ev = {}
+def load_evidence(folder: Path) -> dict[str, Evidence]:
+    ev: dict[str, Evidence] = {}
     for f in sorted((folder / "evidence").glob("E-*.md")):
         text = f.read_text(encoding="utf-8")
         fm = frontmatter(text)
@@ -288,8 +335,9 @@ def load_evidence(folder):
     return ev
 
 
-def load_cases(folder):
-    claims, concessions = {}, {s: 0 for s in SIDES}
+def load_cases(folder: Path) -> tuple[dict[str, Claim], dict[str, int]]:
+    claims: dict[str, Claim] = {}
+    concessions = {s: 0 for s in SIDES}
     for f in sorted(folder.glob("*.md")):
         fm = FILE_RE.match(f.stem)
         if not fm:
@@ -309,7 +357,7 @@ REQ_COLS = {"ID": "ids", "Priority": "priority", "For": "for", "Status": "status
 REQ_STATUS = ("open", "unavailable", "partial")  # the unmet ones, in the order they are listed
 
 
-def unmet_requests(state_text):
+def unmet_requests(state_text: str) -> list[Request] | None:
     """The Evidence Requests in state.md that are not met (open, unavailable, partial).
 
     None when state.md has no Evidence Requests table, which is not the same as every request met.
@@ -319,16 +367,18 @@ def unmet_requests(state_text):
     if not rows:
         return None
     keys = [REQ_COLS.get(c.strip()) for c in rows[0]]
-    out = []
+    out: list[Request] = []
     for cells in rows[1:]:
         if all(set(c.strip()) <= set("-: ") for c in cells):
             continue
-        r = {k: "" for k in REQ_COLS.values()}
-        r.update({k: c.strip() for k, c in zip(keys, cells, strict=False) if k})
+        raw: dict[str, Any] = {k: "" for k in REQ_COLS.values()}
+        raw.update({k: c.strip() for k, c in zip(keys, cells, strict=False) if k})
+        r: Request = raw
         r["ids"] = [i.strip() for i in re.sub(r"\s*\(merged\)\s*$", "", r["ids"], flags=re.I).split("+")]
         # the status is read by its leading word, in any case: "Fulfilled", "unavailable (user declined)";
         # the older "fulfilled (partial)" means partial
-        word = re.match(r"[a-z-]*", r["status"].lower()).group(0)
+        word_m = re.match(r"[a-z-]*", r["status"].lower())
+        word = word_m.group(0) if word_m else ""
         r["status"] = "partial" if re.match(r"fulfilled\s*\(partial", r["status"], re.I) else (word or r["status"])
         missing = re.search(r"\bStill missing:\s*(.*)", r["fulfilled"], re.I | re.S)
         r["missing"] = missing.group(1).strip() if missing else ""
@@ -343,7 +393,7 @@ def unmet_requests(state_text):
     return sorted(out, key=lambda r: (REQ_STATUS.index(r["status"]), not r["priority"].lower().startswith("critical")))
 
 
-def read_motion(folder, lang=None):
+def read_motion(folder: Path, lang: str | None = None) -> tuple[str, dict[str, str], str]:
     """The Motion line and the domain's Source Tier examples ("- A: …" lines)."""
     p = folder / f"motion-{lang}.md" if lang else None
     if not p or not p.exists():
@@ -357,15 +407,15 @@ def read_motion(folder, lang=None):
     return (m.group(1) if m else ""), tiers, (rl.group(1).strip() if rl else "")
 
 
-def crux_map(report):
+def crux_map(report: str) -> list[Crux]:
     """Per Dimension: settled count, Open Question statuses, Value Question count."""
     sec = re.search(r"^## 2\..*?\n(.*?)(?=^## 3\.|\Z)", report, re.S | re.M)
-    out = []
+    out: list[Crux] = []
     for m in re.finditer(r"^### (.+?)\n(.*?)(?=^### |\Z)", sec.group(1) if sec else "", re.S | re.M):
         dim, body = m.group(1).strip(), m.group(2)
         parts = {LABEL_WORDS[k]: v for k, v in re.findall(rf"^\*\*({LABEL_RE})\*\*(?: \([^)]*\))?:?(.*?)(?=^\*\*(?:{LABEL_RE})\*\*|\Z)", body, re.S | re.M)}
-        bullets = lambda t: [b for b in re.findall(r"^\s*[-*] (.+)$", t or "", re.M)]  # noqa: E731
-        statuses = []
+        bullets: Callable[[str | None], list[str]] = lambda t: re.findall(r"^\s*[-*] (.+)$", t or "", re.M)  # noqa: E731
+        statuses: list[str] = []
         for b in bullets(parts.get("Open questions")):
             s = re.search(STATUS_MARK, b)
             if s:
@@ -379,18 +429,19 @@ def crux_map(report):
 
 # ---------- SVG helpers ----------
 
-def esc(s):
+def esc(s: object) -> str:
     return html.escape(str(s), quote=True)
 
 
-def nice_ticks(lo, hi, n=5):
+def nice_ticks(lo: float, hi: float, n: int = 5) -> list[float]:
     if hi <= lo:
         hi = lo + 1
     raw = (hi - lo) / n
     mag = 10 ** math.floor(math.log10(raw))
     step = next(k * mag for k in (1, 2, 2.5, 5, 10) if k * mag >= raw)
     start = math.floor(lo / step) * step
-    ticks, t = [], start
+    ticks: list[float] = []
+    t = start
     while t <= hi + step * 1e-9:
         ticks.append(round(t, 10))
         t += step
@@ -399,19 +450,19 @@ def nice_ticks(lo, hi, n=5):
     return ticks
 
 
-def localize_num(s):
+def localize_num(s: str) -> str:
     return s.replace(",", "\u2009").replace(".", ",").replace("\u2009", ".") if UI["lang"] == "sl" else s
 
 
-def fmt(v):
+def fmt(v: float | None) -> str:
     return localize_num(_fmt(v))
 
 
-def fmt_full(v):
+def fmt_full(v: float | None) -> str:
     return localize_num(_fmt_full(v))
 
 
-def _fmt(v):
+def _fmt(v: float | None) -> str:
     if v is None:
         return "—"
     if abs(v) >= 10000:
@@ -419,16 +470,16 @@ def _fmt(v):
     return f"{v:,.0f}" if float(v).is_integer() else f"{v:,.1f}"
 
 
-def _fmt_full(v):
+def _fmt_full(v: float | None) -> str:
     return "—" if v is None else (f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}".rstrip("0").rstrip("."))
 
 
-def legend(items):
+def legend(items: Iterable[tuple[str, str]]) -> str:
     return '<div class="legend">' + "".join(
         f'<span><i style="background:{c}"></i>{esc(T(n))}</span>' for n, c in items) + "</div>"
 
 
-def stacked_rows(rows, keys, colors, total_label):
+def stacked_rows(rows: Sequence[tuple[str, Mapping[str, int]]], keys: Iterable[str], colors: Mapping[str, str], total_label: str) -> str:
     """Horizontal 100% stacked bars. rows: [(label, {key: count})]."""
     W, lw, bh, gap = 380, 44, 22, 14
     H = len(rows) * (bh + gap)
@@ -437,7 +488,7 @@ def stacked_rows(rows, keys, colors, total_label):
         y = i * (bh + gap) + 4
         total = sum(counts.values()) or 1
         out.append(f'<text x="0" y="{y + bh / 2 + 4}" class="lab">{esc(label)}</text>')
-        x = lw
+        x = float(lw)
         avail = W - lw - 40
         segs = [(k, counts.get(k, 0)) for k in keys if counts.get(k, 0)]
         for j, (k, c) in enumerate(segs):
@@ -452,7 +503,7 @@ def stacked_rows(rows, keys, colors, total_label):
     return "".join(out)
 
 
-def table(headers, rows):
+def table(headers: Iterable[str], rows: Iterable[Iterable[object]]) -> str:
     h = "".join(f"<th>{esc(T(x))}</th>" for x in headers)
     b = "".join("<tr>" + "".join(f"<td>{esc(c)}</td>" for c in r) + "</tr>" for r in rows)
     return f'<details class="tv"><summary>{T('table_view')}</summary><table><thead><tr>{h}</tr></thead><tbody>{b}</tbody></table></details>'
@@ -460,37 +511,38 @@ def table(headers, rows):
 
 # ---------- record charts ----------
 
-def info(key, title, inner):
+def info(key: str, title: str, inner: str) -> str:
     """An "i" button that opens a pop-up explaining a chart; keeps definitions out of the page flow."""
     return (f'<button type="button" class="ib" popovertarget="info-{key}" aria-label="{esc(T("about"))}: {esc(title)}">i</button>'
             f'<div popover id="info-{key}" class="infopop"><div class="ih"><b>{esc(title)}</b>'
             f'<button type="button" class="ix" popovertarget="info-{key}" popovertargetaction="hide" aria-label="{esc(T("close"))}">×</button></div>{inner}</div>')
 
 
-def info_tier(domain_tiers):
+def info_tier(domain_tiers: Mapping[str, str]) -> str:
     dl = "".join(f'<dt>{esc(T("tier_names")[t])}</dt><dd>{esc(T("tier_defs")[t])}'
                  + (f' {esc(T("tier_examples"))} {esc(domain_tiers[t])}' if t in domain_tiers else "") + "</dd>" for t in TIERS)
     dl += f'<dt>{esc(T("not audited"))}</dt><dd>{esc(T("tier_none"))}</dd>'
     return info("tier", T("info_tier_title"), f'<p>{esc(T("info_tier_intro"))}</p><dl>{dl}</dl><p>{esc(T("info_tier_outro"))}</p>')
 
 
-def info_audit():
+def info_audit() -> str:
     dl = "".join(f'<dt>{esc(T(k))}</dt><dd>{esc(T("audit_defs")[k])}</dd>' for k in AUDIT)
     return info("audit", T("audit_title"), f'<p>{esc(T("info_audit_intro"))}</p><dl>{dl}</dl><p>{esc(T("info_audit_outro"))}</p>')
 
 
-def info_claims():
+def info_claims() -> str:
     dl = "".join(f"<dt>{esc(k)}</dt><dd>{esc(v)}</dd>" for k, v in T("claim_defs"))
     return info("claims", T("info_claims_title"), f'<p>{esc(T("info_claims_intro"))}</p><dl>{dl}</dl>')
 
 
-def record_charts(ev, claims, concessions, cruxes, domain_tiers, reqs=None):
+def record_charts(ev: Mapping[str, Evidence], claims: Mapping[str, Claim], concessions: Mapping[str, int], cruxes: Sequence[Crux],
+                  domain_tiers: Mapping[str, str], reqs: Sequence[Request] | None = None) -> str:
     """The glance tab's charts; reqs is the list of unmet Evidence Requests, or None when there is no state file."""
     tier_col = {"A": "var(--seq-a)", "B": "var(--seq-b)", "C": "var(--seq-c)", "D": "var(--seq-d)", "not audited": "var(--none)"}
     audit_col = {"passed": "var(--good)", "partial": "var(--warning)", "failed": "var(--critical)", "not audited": "var(--none)"}
     side_name = {s: T(s) for s in SIDES}
-    tiers = {s: {} for s in SIDES}
-    audits = {s: {} for s in SIDES}
+    tiers: dict[str, dict[str, int]] = {s: {} for s in SIDES}
+    audits: dict[str, dict[str, int]] = {s: {} for s in SIDES}
     for e in ev.values():
         if e["side"] not in SIDES:
             continue
@@ -540,7 +592,7 @@ def record_charts(ev, claims, concessions, cruxes, domain_tiers, reqs=None):
     return "".join(out)
 
 
-def requests_html(reqs):
+def requests_html(reqs: Sequence[Request]) -> str:
     """One card per unmet Evidence Request; the text is shown as the state file has it."""
     head = (f'<figure class="wide" id="requests"><figcaption><b>{esc(T("req_title"))}</b>'
             f'<span>{esc(T("req_sub"))}</span></figcaption>')
@@ -563,17 +615,17 @@ def requests_html(reqs):
 SERIES = [f"var(--s{i})" for i in range(1, 9)]
 
 
-def ev_ids(x):
+def ev_ids(x: str | list[str] | None) -> list[str]:
     return x if isinstance(x, list) else ([x] if x else [])
 
 
-def fig_ids(f):
+def fig_ids(f: Figure) -> set[str]:
     """Every Evidence ID a figure cites: its series, plus caption_evidence (sources of numbers in the caption)."""
     ids = {i for s in f.get("series", []) for e in (s.get("evidence", []) if f.get("type") == "bar" else [s.get("evidence")]) for i in ev_ids(e)}
     return ids | set(ev_ids(f.get("caption_evidence")))
 
 
-def check_figure(f, ev):
+def check_figure(f: Figure, ev: Mapping[str, Evidence]) -> bool:
     fid = f.get("id", "?")
     ok = True
     for k in ("id", "title", "type", "series"):
@@ -623,16 +675,16 @@ def check_figure(f, ev):
 COMPUTED = re.compile(r"comput|calculat|izračun|derived|[=×÷]|\d\s*[-+*/]\s*\(?\d", re.I)  # a note that shows arithmetic
 
 
-def check_values(f, ev):
+def check_values(f: Figure, ev: Mapping[str, Evidence]) -> None:
     """The NUMBER check of a figure: each bar value, and each line point's y value, must be in the Evidence it
     cites (Quote, Translation or Context), rounded to the value's precision and allowing for the unit. A value
     that is the result of a calc the note names passes; otherwise, when the note shows a computation, it is
     reported as computed rather than as wrong. A zero is not checked."""
     unit = f.get("unit", "")
     note = f.get("note", "")
-    calcs = []
+    calcs: list[Any] = []
     for i in dict.fromkeys(re.findall(EID, note)):
-        if ev.get(i, {}).get("kind") != "calc":
+        if i not in ev or ev[i]["kind"] != "calc":
             continue
         if ev[i]["audit"] in ("failed", "not audited"):
             problems.append(f"FIGURE {f['id']}: {i} in its note {'failed the Audit' if ev[i]['audit'] == 'failed' else 'was never audited'}")
@@ -659,9 +711,9 @@ def check_values(f, ev):
 NUM = r"(?<![\w.,])(\d{1,3}(?:[.,\u202f ]\d{3}(?!\d))+|\d+)(?:[.,](\d+))?(?:\s?(%))?"
 
 
-def num_values(text):
+def num_values(text: str | None) -> set[tuple[float, bool]]:
     """Numbers in a text, read both as 1,234.5 and as 1.234,5; each with whether it was a percentage."""
-    out = set()
+    out: set[tuple[float, bool]] = set()
     for m in re.finditer(NUM, text or ""):
         whole, frac, pct = m.group(1), m.group(2), bool(m.group(3))
         digits = re.sub(r"[.,\u202f ]", "", whole)
@@ -672,10 +724,10 @@ def num_values(text):
     return out
 
 
-def check_caption(f, ev):
+def check_caption(f: Figure, ev: Mapping[str, Evidence]) -> None:
     """Flag rates and amounts in a caption that are not in the figure's data, its note (where computations
     are shown), or the quotes of its Evidence and caption_evidence."""
-    data = set()
+    data: set[float] = set()
     for s in f["series"]:
         vals = s.get("values", []) if f["type"] == "bar" else [c for p in s.get("points", []) for c in p]
         data |= {round(float(v), 2) for v in vals if v is not None}
@@ -683,7 +735,7 @@ def check_caption(f, ev):
     quoted = {v for i in ids if i in ev for v, _ in num_values(ev[i]["quote"] + " " + ev[i]["translation"])}
     known = data | quoted | {v for v, _ in num_values(f.get("note", ""))}
     known |= {round(v * k, 2) for v in known for k in (100, 1000, 1e6, 0.001)}
-    seen = {}
+    seen: dict[float, bool] = {}
     for v, pct in num_values(f.get("caption", "")):
         seen[v] = pct or seen.get(v, False)
     for v, pct in sorted(seen.items()):
@@ -693,7 +745,7 @@ def check_caption(f, ev):
 
 
 
-def bar_chart(f):
+def bar_chart(f: Figure) -> str:
     cats, series = f["categories"], f["series"]
     vals = [v for s in series for v in s["values"] if v is not None]
     hi = max(vals + [0])
@@ -741,7 +793,7 @@ def bar_chart(f):
     return "".join(out) + leg + tv
 
 
-def line_chart(f):
+def line_chart(f: Figure) -> str:
     series = f["series"]
     xs = [p[0] for s in series for p in s["points"]]
     ys = [p[1] for s in series for p in s["points"]]
@@ -791,7 +843,7 @@ def line_chart(f):
     return "".join(out) + leg + table(["Series", f.get("x_label", "x"), f.get("y_label", "y"), "Evidence"], rows)
 
 
-def figure_html(f, ev):
+def figure_html(f: Figure, ev: Mapping[str, Evidence]) -> str:
     body = bar_chart(f) if f["type"] == "bar" else line_chart(f)
     body = re.sub(r"(<svg.*?</svg>)", r'<div class="cw">\1</div>', body, count=1, flags=re.S)
     ids = sorted(fig_ids(f))
@@ -956,12 +1008,12 @@ if(keys.includes(location.hash.slice(1)))scrollTo(0,0);  // undo the browser's j
 """
 
 
-def link_ids(md):
+def link_ids(md: str) -> str:
     # bare IDs become links; already-linked IDs ([E-…](../agent/evidence/E-….md)) are left alone
     return re.sub(rf"(?<![\[/\w-])({EID})(?![\]\w-])", lambda m: f"[{m.group(1)}]({EVDIR}/{m.group(1)}.md)", md)
 
 
-def render_body(report_md, figures_by_dim):
+def render_body(report_md: str, figures_by_dim: dict[str, list[str]]) -> str:
     md = re.sub(r"^# .*\n", "", report_md, count=1)  # title goes in the header
     # the preamble before section 1 (date and mode line, translation note, disclaimer) is left out:
     # the page header carries the disclaimer, and a date like "17. 11. 2026" would render as a list
@@ -981,9 +1033,9 @@ def render_body(report_md, figures_by_dim):
     sec2_re = re.compile(r"(<h2>(2)\..*?</h2>)(.*?)(?=<h2>|\Z)", re.S)  # (heading, its number, content)
     sec2 = sec2_re.search(body)
     span, sec_no = (sec2.span(), sec2.group(2)) if sec2 else ((0, 0), "")
-    dims = []  # (anchor, number, heading html) of section 2's Dimensions, in order
+    dims: list[tuple[str, str, str]] = []  # (anchor, number, heading html) of section 2's Dimensions, in order
 
-    def h3(m):
+    def h3(m: re.Match[str]) -> str:
         name = html.unescape(m.group(1))
         anchor = "dim-" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
         lead = m.group(2) or ""
@@ -998,11 +1050,11 @@ def render_body(report_md, figures_by_dim):
     body = re.sub(rf"<h3>(.+?)</h3>(\s*<p>(?!<strong>(?:{LABEL_RE})</strong>).*?</p>)?", h3, body, flags=re.S)
     if dims:
         # a link in a heading would nest inside the jump link, so the jump list keeps only its text
-        text = lambda h: re.sub(r"</?a\b[^>]*>", "", h)  # noqa: E731
+        text: Callable[[str], str] = lambda h: re.sub(r"</?a\b[^>]*>", "", h)  # noqa: E731
         jump = "".join(f'<li><a href="#{a}"><span class="dnum">{n}</span> {text(h)}</a></li>' for a, n, h in dims)
         nav = f'<nav class="dimjump" aria-label="{esc(T("dim_jump"))}"><ol>{jump}</ol></nav>'
 
-        def cards(m):  # the jump list under the heading; each card closed where the next one opens, the last at the section's end
+        def cards(m: re.Match[str]) -> str:  # the jump list under the heading; each card closed where the next one opens, the last at the section's end
             intro, *cs = re.split(r'(?=<section class="dim")', m.group(3))
             # inside a card, a block label opening its paragraph is a small label on its own line, so it drops the colon
             cs = [re.sub(rf"<p><strong>({LABEL_RE})</strong>:\s*", r'<p><strong class="blabel">\1</strong>', c) for c in cs]
@@ -1012,7 +1064,7 @@ def render_body(report_md, figures_by_dim):
     return body
 
 
-def confrontation_html(text, ev):
+def confrontation_html(text: str, ev: Mapping[str, Evidence]) -> str:
     """The Confrontation tab: per Dimension, the turns as chat bubbles, Pro on the left and Con on the right.
     Evidence that did not pass the Audit carries a badge whose tooltip is the Auditor's Result."""
     out = [f'<section id="confrontation"><h2>{esc(T("nav_confrontation"))}</h2><div class="notice">{esc(T("confrontation_note"))}</div>']
@@ -1033,7 +1085,7 @@ def confrontation_html(text, ev):
     return "".join(out)
 
 
-def layout(p):
+def layout(p: Path) -> tuple[Path, Path]:
     """(agent dir, outputs dir) for a project folder, its agent/ folder, or an older flat debate folder."""
     p = p.resolve()
     if (p / "agent").is_dir():
@@ -1043,7 +1095,7 @@ def layout(p):
     return p, p
 
 
-def main():
+def main() -> None:
     global UI, EVDIR
     args = sys.argv[1:]
     if "--short" in args:  # the Short Report has its own builder
@@ -1091,7 +1143,8 @@ def main():
             figs = json.loads(fp.read_text(encoding="utf-8")).get("figures", [])
         except json.JSONDecodeError as e:
             problems.append(f"FIGURE figures.json: invalid JSON — {e}")
-    by_dim, general = {}, []
+    by_dim: dict[str, list[str]] = {}
+    general: list[str] = []
     for f in figs:
         if not check_figure(f, ev):
             continue
@@ -1107,8 +1160,8 @@ def main():
     # the Confrontation in this Report's language; a translated Report shows none until it is translated
     cp = outdir / f"confrontation{sfx}.md"
     confrontation = confrontation_html(cp.read_text(encoding="utf-8"), ev) if cp.exists() else ""
-    title = re.match(r"^# (.+)$", report, re.M)
-    title = title.group(1) if title else "Debate Report"
+    title_m = re.match(r"^# (.+)$", report, re.M)
+    title = title_m.group(1) if title_m else "Debate Report"
     cited = set(re.findall(EID, body + confrontation)) | {i for f in figs for i in fig_ids(f)}
     evdata = {i: {k: v for k, v in ev[i].items() if k not in ("id", "side", "kind", "numbers", "calc_result")} for i in sorted(cited) if i in ev}
     key = (f'<section id="figures"><h2>{esc(T("nav_figures"))}</h2><p class="lede">{esc(T("figures_lede"))}</p>'

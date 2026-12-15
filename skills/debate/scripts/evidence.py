@@ -40,6 +40,7 @@ import decimal
 import hashlib
 import html
 import html.parser
+import http.client
 import json
 import operator
 import os
@@ -54,7 +55,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import Any, Literal
+
+# Any: JSON read from disk or an API (cache metadata, PxWeb, OpenAlex); its keys vary by source kind.
+Meta = dict[str, Any]
+Quality = Literal["exact", "partial", "missing"]
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 MAX_BYTES = 40_000_000
@@ -64,7 +71,7 @@ SHOW_MAX_CHARS = 14_000
 
 # ---------- download & convert ----------
 
-def _body(r):
+def _body(r: http.client.HTTPResponse) -> bytes:
     """The response body, decompressed: some servers (the Wayback Machine's id_ replies among them) send gzip
     or deflate although the request asks for no encoding. Brotli would need a library and is left as it is."""
     raw = r.read(MAX_BYTES)
@@ -79,7 +86,7 @@ def _body(r):
     return raw
 
 
-def _get(url):
+def _get(url: str) -> tuple[bytes, str, bool]:
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
     try:
         with urllib.request.urlopen(req, timeout=40) as r:
@@ -100,11 +107,12 @@ class _Text(html.parser.HTMLParser):
              "section", "article", "blockquote", "pre", "header", "footer", "nav", "aside", "main",
              "figure", "figcaption", "dd", "dt", "hr", "form"}
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.out, self.skip, self.title, self._in_title = [], 0, "", False
+        self.out: list[str] = []
+        self.skip, self.title, self._in_title = 0, "", False
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in self.SKIP:
             self.skip += 1
         elif tag == "title" and not self.title:
@@ -114,7 +122,7 @@ class _Text(html.parser.HTMLParser):
         elif tag == "td" or tag == "th":
             self.out.append(" | ")
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag: str) -> None:
         if tag in self.SKIP:
             self.skip = max(0, self.skip - 1)
         elif tag == "title":
@@ -122,16 +130,16 @@ class _Text(html.parser.HTMLParser):
         elif tag in self.BLOCK:
             self.out.append("\n")
 
-    def handle_data(self, data):
+    def handle_data(self, data: str) -> None:
         if self._in_title:
             self.title += data
         elif not self.skip:
             self.out.append(data)
 
 
-def _decode(raw, content_type):
+def _decode(raw: bytes, content_type: str) -> str:
     m = re.search(r"charset=([\w-]+)", content_type, re.I) or re.search(rb'charset=["\']?([\w-]+)', raw[:4000], re.I)
-    tried = []
+    tried: list[str] = []
     if m:
         cs = m.group(1)
         tried.append(cs.decode() if isinstance(cs, bytes) else cs)
@@ -143,9 +151,9 @@ def _decode(raw, content_type):
     return raw.decode("latin-1")
 
 
-def _paragraphs(lines):
+def _paragraphs(lines: Iterable[str]) -> list[str]:
     """Collapse whitespace, one paragraph per line, drop empties and consecutive duplicates."""
-    out = []
+    out: list[str] = []
     for ln in lines:
         ln = re.sub(r"\s+", " ", ln.replace("­", "")).strip()
         if ln and (not out or out[-1] != ln):
@@ -153,13 +161,14 @@ def _paragraphs(lines):
     return out
 
 
-def _pdf_to_paragraphs(pdf_path):
+def _pdf_to_paragraphs(pdf_path: Path | str) -> list[str]:
     txt = subprocess.run(["pdftotext", "-enc", "UTF-8", str(pdf_path), "-"],
                          capture_output=True, text=True, check=True).stdout
     raw_lines = [ln.strip() for ln in txt.replace("\f", "\n\n").splitlines()]
     lengths = sorted(len(ln) for ln in raw_lines if len(ln) > 20)
     median = lengths[len(lengths) // 2] if lengths else 80
-    paras, cur = [], []
+    paras: list[str] = []
+    cur: list[str] = []
     for ln in raw_lines:
         if re.fullmatch(r"\d{1,4}|- ?\d{1,4} ?-|\d+ ?/ ?\d+", ln):
             continue  # page numbers
@@ -178,7 +187,7 @@ def _pdf_to_paragraphs(pdf_path):
     return _paragraphs(paras)
 
 
-def to_paragraphs(raw, content_type, workdir):
+def to_paragraphs(raw: bytes, content_type: str, workdir: Path | str) -> tuple[list[str], str, str]:
     """Return (paragraphs, title, kind)."""
     if raw[:5] == b"%PDF-":
         p = Path(workdir) / "tmp.pdf"
@@ -195,7 +204,7 @@ def to_paragraphs(raw, content_type, workdir):
     return _paragraphs(text.splitlines()), "", "text"
 
 
-def cache_name(url):
+def cache_name(url: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", re.sub(r"^https?://(www\.)?", "", url)).strip("-")[:60]
     return f"{slug}-{hashlib.sha1(url.encode()).hexdigest()[:8]}"
 
@@ -204,7 +213,7 @@ RENDER = Path(__file__).with_name("render.py")
 DOC_LINK = re.compile(r"\.(pdf|docx?|odt|rtf)(\?|#|$)|/api/|download|prenos|objava|dokument", re.I)
 
 
-def _render(url):
+def _render(url: str) -> tuple[bytes, str, Meta]:
     """Rendered HTML via scripts/render.py (headless Chromium through `uv run --script`)."""
     r = subprocess.run(["uv", "run", "--quiet", "--script", str(RENDER), url],
                        capture_output=True, text=True, timeout=240)
@@ -214,7 +223,8 @@ def _render(url):
     return out["html"].encode("utf-8"), "text/html; charset=utf-8", out
 
 
-def fetch_to_cache(folder, url, refresh=False, render=False, archive=False):
+def fetch_to_cache(folder: Path | str, url: str, refresh: bool = False, render: bool = False,
+                   archive: bool = False) -> tuple[Path, Meta]:
     if render and archive:
         raise ValueError("--render and --archive don't combine: the archive keeps what the site served")
     web = Path(folder) / "evidence" / "files" / "web"
@@ -223,7 +233,7 @@ def fetch_to_cache(folder, url, refresh=False, render=False, archive=False):
     txt, meta = base.with_suffix(".txt"), base.with_suffix(".json")
     if txt.exists() and not refresh:
         return txt, json.loads(meta.read_text(encoding="utf-8"))
-    extra = {}
+    extra: Meta = {}
     if archive:
         snapshot = _latest_snapshot(url)
         if not snapshot:
@@ -254,12 +264,12 @@ WAYBACK_API = "https://archive.org/wayback/available?url="
 SNAPSHOT_RE = re.compile(r"^https?://web\.archive\.org/web/(\d{14})[a-z_]*/(.+)$")
 
 
-def _snapshot_date(snapshot_url):
+def _snapshot_date(snapshot_url: str | None) -> str:
     m = SNAPSHOT_RE.match(snapshot_url or "")
     return f"{m[1][:4]}-{m[1][4:6]}-{m[1][6:8]}" if m else ""
 
 
-def _latest_snapshot(url):
+def _latest_snapshot(url: str) -> str | None:
     """The URL of the latest Wayback Machine snapshot of url, or None."""
     raw, _, _ = _get(WAYBACK_API + urllib.parse.quote(url, safe=""))
     closest = (json.loads(raw).get("archived_snapshots") or {}).get("closest") or {}
@@ -267,7 +277,7 @@ def _latest_snapshot(url):
     return closest.get("url") if ok and SNAPSHOT_RE.match(closest.get("url", "")) else None
 
 
-def _get_snapshot(snapshot_url):
+def _get_snapshot(snapshot_url: str) -> tuple[bytes, str, bool]:
     """The archived bytes as the site served them (the id_ form leaves out the Wayback Machine's toolbar)."""
     m = SNAPSHOT_RE.match(snapshot_url)
     if not m:
@@ -275,7 +285,7 @@ def _get_snapshot(snapshot_url):
     return _get(f"https://web.archive.org/web/{m[1]}id_/{m[2]}")
 
 
-def _save_page_now(url):
+def _save_page_now(url: str) -> str:
     """Ask the Wayback Machine to snapshot url now (Save Page Now); the snapshot's URL, or an exception."""
     req = urllib.request.Request("https://web.archive.org/save/" + url, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=120) as r:
@@ -286,16 +296,16 @@ def _save_page_now(url):
     raise RuntimeError("Save Page Now gave no snapshot URL")
 
 
-def _archiving():
+def _archiving() -> bool:
     """EVIDENCE_ARCHIVE turns on snapshots of quoted pages; off by default, since it sends each URL to archive.org."""
     return os.environ.get("EVIDENCE_ARCHIVE", "").strip().lower() not in ("", "0", "off", "false", "no")
 
 
-def _known_snapshot(meta):
+def _known_snapshot(meta: Mapping[str, Any]) -> str | None:
     return meta.get("archive_url") or meta.get("snapshot_url")
 
 
-def _save_snapshot(meta_file, meta):
+def _save_snapshot(meta_file: Path, meta: Meta) -> str | None:
     """Save Page Now for a fetched web page, recorded in its cache metadata so each page is sent once."""
     fresh = json.loads(meta_file.read_text(encoding="utf-8"))  # another Advocate may have saved it meanwhile
     if not _known_snapshot(fresh):
@@ -307,14 +317,14 @@ def _save_snapshot(meta_file, meta):
     return _known_snapshot(fresh)
 
 
-def _is_web_page(folder, meta_file, meta):
+def _is_web_page(folder: Path | str, meta_file: Path | str, meta: Mapping[str, Any]) -> bool:
     """A page `fetch` cached in evidence/files/web/ (not a pxweb query, a data script or a user's file)."""
     return (str(meta.get("url", "")).startswith("http") and meta.get("kind") in ("html", "pdf", "text")
             and not meta.get("user_supplied") and not meta.get("post_query")
             and Path(meta_file).resolve().is_relative_to((Path(folder) / "evidence" / "files" / "web").resolve()))
 
 
-def load_lines(path):
+def load_lines(path: Path | str) -> tuple[Path, list[str]]:
     path = Path(path)
     if path.suffix.lower() == ".pdf":
         cached = path.with_suffix(".txt")
@@ -332,14 +342,14 @@ _TRANS = str.maketrans({"„": '"', "“": '"', "”": '"', "«": '"', "»": '"'
                         "–": "-", "—": "-", "‑": "-", " ": " ", "­": ""})
 
 
-def norm(s, fold_accents=False):
+def norm(s: str, fold_accents: bool = False) -> str:
     s = unicodedata.normalize("NFKC", s).translate(_TRANS).casefold()
     if fold_accents:
         s = "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c))
     return re.sub(r"\s+", " ", s).strip()
 
 
-def match_quality(quote, haystack_norm):
+def match_quality(quote: str, haystack_norm: str) -> Quality:
     """exact | partial | missing. Ellipses split the quote into segments checked separately."""
     segs = [norm(x) for x in re.split(r"\[\s*(?:\.\.\.|…)\s*\]|…|\.\.\.", quote)]
     segs = [s for s in segs if len(s) > 3]
@@ -358,7 +368,7 @@ def match_quality(quote, haystack_norm):
 
 # ---------- subcommands ----------
 
-def print_hits(lines, keywords, max_hits):
+def print_hits(lines: Sequence[str], keywords: Sequence[str], max_hits: int) -> None:
     if not keywords:
         for i, ln in enumerate(lines[:15], 1):
             print(f"L{i}: {ln[:200]}")
@@ -375,7 +385,7 @@ def print_hits(lines, keywords, max_hits):
             print(f"L{i}: {'…' if start else ''}{snippet}{'…' if start + 260 < len(ln) else ''}")
 
 
-def cmd_fetch(a):
+def cmd_fetch(a: argparse.Namespace) -> None:
     try:
         txt, info = fetch_to_cache(a.folder, a.url, a.refresh, a.render, a.archive)
     except Exception as e:  # noqa: BLE001 - report any failure as one line
@@ -404,7 +414,7 @@ def cmd_fetch(a):
             print(f"  {text[:80] or '(no text)'} -> {href}")
 
 
-def cmd_import(a):
+def cmd_import(a: argparse.Namespace) -> None:
     src = Path(a.file).resolve()
     if not src.is_file():
         sys.exit(f"{a.file}: no such file")
@@ -429,13 +439,13 @@ def cmd_import(a):
         print("note: very little text; a scanned PDF needs OCR, a saved web page may need its live URL fetched with --render.")
 
 
-def work_dir(folder):
+def work_dir(folder: Path | str) -> Path:
     """The agent/ folder, given it or the project folder that holds it."""
     p = Path(folder)
     return p / "agent" if (p / "agent").is_dir() else p
 
 
-def cmd_sources(a):
+def cmd_sources(a: argparse.Namespace) -> None:
     files = Path(a.folder) / "evidence" / "files"
     ks = [norm(k, True) for k in a.keywords]
     rows = []
@@ -459,11 +469,11 @@ def cmd_sources(a):
 PXWEB_BASE = "https://pxweb.stat.si/SiStatData/api/v1/sl/Data"
 
 
-def _px_url(table, base):
+def _px_url(table: str, base: str) -> str:
     return table if table.startswith("http") else f"{base.rstrip('/')}/{table}"
 
 
-def _px_json(url, body=None):
+def _px_json(url: str, body: Mapping[str, Any] | None = None) -> tuple[bytes, str]:
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, headers={"User-Agent": UA, "Content-Type": "application/json"})
     for attempt in range(4):  # PxWeb servers rate-limit (typically ~30 calls / 10 s) and reset connections
@@ -478,15 +488,17 @@ def _px_json(url, body=None):
                 raise
         import time
         time.sleep(3 * (attempt + 1))
+    raise AssertionError("unreachable: the last attempt returns or raises")
 
 
-def _px_query(selections):
+def _px_query(selections: Iterable[str]) -> list[dict[str, Any]]:
     """CODE=v1,v2 | CODE=top:N | CODE=* -> PxWeb query list."""
-    q = []
+    q: list[dict[str, Any]] = []
     for sel in selections:
         code, _, vals = sel.partition("=")
         if not vals:
             sys.exit(f"bad selection '{sel}': use CODE=v1,v2 or CODE=top:N or CODE=*")
+        f: dict[str, Any]
         if vals == "*":
             f = {"filter": "all", "values": ["*"]}
         elif vals.startswith("top:"):
@@ -497,7 +509,7 @@ def _px_query(selections):
     return q
 
 
-def _px_rows(raw, ctype):
+def _px_rows(raw: bytes, ctype: str) -> list[str]:
     """CSV -> one self-describing paragraph per row: 'COL: value | COL: value | …'."""
     import csv
     import io
@@ -508,7 +520,8 @@ def _px_rows(raw, ctype):
     return [" | ".join(head)] + [" | ".join(f"{h}: {v}" for h, v in zip(head, r, strict=False)) for r in rows[1:]]
 
 
-def px_fetch_to_cache(folder, url, query, refresh=False):
+def px_fetch_to_cache(folder: Path | str, url: str, query: list[dict[str, Any]],
+                      refresh: bool = False) -> tuple[Path, Meta]:
     body = {"query": query, "response": {"format": "csv"}}
     web = Path(folder) / "evidence" / "files" / "web"
     web.mkdir(parents=True, exist_ok=True)
@@ -527,7 +540,7 @@ def px_fetch_to_cache(folder, url, query, refresh=False):
     return txt, info
 
 
-def cmd_pxweb(a):
+def cmd_pxweb(a: argparse.Namespace) -> None:
     try:
         _pxweb(a)
     except urllib.error.HTTPError as e:
@@ -539,7 +552,7 @@ def cmd_pxweb(a):
         sys.exit(1)
 
 
-def _pxweb(a):
+def _pxweb(a: argparse.Namespace) -> None:
     if a.action == "search":
         q = " ".join(a.args)
         res = json.loads(_px_json(f"{a.base}?query={urllib.parse.quote(q)}")[0])
@@ -593,10 +606,10 @@ class BudgetSpent(Exception):
     """OpenAlex's daily budget (the key's, or the network's shared one without a key) is used up."""
 
 
-_budget = {}  # X-RateLimit-* headers of the last OpenAlex response
+_budget: dict[str, str] = {}  # X-RateLimit-* headers of the last OpenAlex response
 
 
-def _openalex(path, params):
+def _openalex(path: str, params: Mapping[str, str | int]) -> Meta:
     key = os.environ.get("OPENALEX_API_KEY")
     if key:
         params = {**params, "api_key": key}
@@ -620,16 +633,19 @@ def _openalex(path, params):
                 raise
             import time
             time.sleep(min(float(e.headers.get("Retry-After") or 1), 30))
+    raise AssertionError("unreachable: the last attempt returns or raises")
 
 
-def _hours(seconds):
+def _hours(seconds: str | int | None) -> str:
+    if seconds is None:
+        return "at midnight UTC"
     try:
         return f"in about {max(1, round(int(seconds) / 3600))} h"
     except (TypeError, ValueError):
         return "at midnight UTC"
 
 
-def _budget_warning():
+def _budget_warning() -> None:
     """WARNING when less than a tenth of today's budget is left."""
     try:
         left, limit = int(_budget["x-ratelimit-remaining"]), int(_budget["x-ratelimit-limit"])
@@ -642,7 +658,7 @@ def _budget_warning():
               f"it resets {_hours(_budget.get('x-ratelimit-reset'))}. Search only for what your Claims need.")
 
 
-def _work_kind(w):
+def _work_kind(w: Meta) -> str:
     """article | review | preprint | book … with the venue type, and RETRACTED when it is."""
     src = (w.get("primary_location") or {}).get("source") or {}
     kind = w.get("type", "?")
@@ -651,8 +667,9 @@ def _work_kind(w):
     return kind + (" · RETRACTED" if w.get("is_retracted") else "")
 
 
-def _copies(w):
-    seen, out = set(), []
+def _copies(w: Meta) -> list[tuple[str, str, str, str]]:
+    seen: set[str] = set()
+    out: list[tuple[str, str, str, str]] = []
     for loc in w.get("locations") or []:
         url = loc.get("pdf_url") or loc.get("landing_page_url")
         if not url or url in seen:
@@ -664,13 +681,13 @@ def _copies(w):
     return out
 
 
-def _abstract(w):
+def _abstract(w: Meta) -> str:
     inv = w.get("abstract_inverted_index") or {}
     pos = sorted((i, word) for word, idx in inv.items() for i in idx)
     return " ".join(word for _, word in pos)
 
 
-def cmd_papers(a):
+def cmd_papers(a: argparse.Namespace) -> None:
     try:
         _papers(a)
         _budget_warning()
@@ -698,7 +715,7 @@ NO_KEY = ("WARNING: OPENALEX_API_KEY is not set, so paper searches share one sma
           "as OPENALEX_API_KEY (in Claude Code, under \"env\" in ~/.claude/settings.json) and start a new session.")
 
 
-def _papers(a):
+def _papers(a: argparse.Namespace) -> None:
     if not os.environ.get("OPENALEX_API_KEY"):
         print(NO_KEY)
     if a.check:
@@ -757,7 +774,7 @@ def _papers(a):
 _DEPS = re.compile(r"^# /// script$(.*?)^# ///$", re.S | re.M)
 
 
-def _script_deps(text):
+def _script_deps(text: str) -> list[str] | None:
     block = _DEPS.search(text)
     if not block:
         return None
@@ -766,7 +783,7 @@ def _script_deps(text):
     return re.findall(r"[\"']([^\"']+)[\"']", m.group(1)) if m else []
 
 
-def _run_data_script(script):
+def _run_data_script(script: Path | str) -> tuple[Meta, str]:
     """Run a PEP 723 script with uv; its last stdout line is {"title", "url", "rows": [{col: value}, …]}."""
     r = subprocess.run(["uv", "run", "--quiet", "--script", str(script)], capture_output=True, text=True, timeout=900)
     if r.returncode != 0:
@@ -785,18 +802,18 @@ def _run_data_script(script):
     return out, last
 
 
-def _data_rows(rows):
+def _data_rows(rows: Sequence[Mapping[str, Any]]) -> list[str]:
     """Records -> header line + one self-describing paragraph per row, as pxweb fetch writes them."""
     head = list(dict.fromkeys(k for row in rows for k in row))
 
-    def fmt(v):
+    def fmt(v: Any) -> str:  # Any: a cell of a data script's JSON row
         if v is None or (isinstance(v, float) and v != v):
             return ""
         return format(v, "g") if isinstance(v, float) and v.is_integer() and abs(v) < 1e15 else str(v)
     return [" | ".join(head)] + [" | ".join(f"{k}: {fmt(row.get(k))}" for k in head) for row in rows]
 
 
-def cmd_data(a):
+def cmd_data(a: argparse.Namespace) -> None:
     folder, script = Path(a.folder), Path(a.script).resolve()
     if not script.exists():
         sys.exit(f"no script {a.script}")
@@ -840,12 +857,12 @@ def cmd_data(a):
         print(f"… {len(lines) - a.max - 1} more rows; read them with show, or narrow the selection.")
 
 
-def cmd_search(a):
+def cmd_search(a: argparse.Namespace) -> None:
     _, lines = load_lines(a.file)
     print_hits(lines, a.keywords, a.max)
 
 
-def parse_range(r, n):
+def parse_range(r: str, n: int) -> tuple[int, int]:
     m = re.fullmatch(r"(\d+)(?:-(\d+))?", r)
     if not m:
         sys.exit(f"bad range {r!r}; use A-B")
@@ -855,7 +872,7 @@ def parse_range(r, n):
     return s, e
 
 
-def cmd_show(a):
+def cmd_show(a: argparse.Namespace) -> None:
     _, lines = load_lines(a.file)
     s, e = parse_range(a.range, len(lines))
     if e - s + 1 > SHOW_MAX_LINES:
@@ -871,7 +888,7 @@ def cmd_show(a):
         print(out)
 
 
-def _trim(text, start_at, end_after):
+def _trim(text: str, start_at: str | None, end_after: str | None) -> str:
     if start_at:
         p = text.find(start_at)
         if p < 0:
@@ -885,7 +902,7 @@ def _trim(text, start_at, end_after):
     return text
 
 
-def cmd_quote(a):
+def cmd_quote(a: argparse.Namespace) -> None:
     folder = Path(a.folder)
     path, lines = load_lines(a.file)
     s, e = parse_range(a.range, len(lines))
@@ -909,7 +926,7 @@ def cmd_quote(a):
         except Exception as err:  # noqa: BLE001 - Save Page Now is rate-limited; the quote stands without it
             queued = f"{type(err).__name__}: {str(err)[:80]}"
 
-    def bq(paras):
+    def bq(paras: Sequence[str]) -> str:
         return "\n>\n".join(f"> {p}" for p in paras) if paras else "> (none: quote is at the edge of the source)"
 
     parts = [
@@ -966,12 +983,12 @@ def cmd_quote(a):
 ARCHIVE_PAUSE = 6  # seconds between Save Page Now requests: anonymous use is limited to a few a minute
 
 
-def cmd_archive(a):
+def cmd_archive(a: argparse.Namespace) -> None:
     """Snapshot every quoted web page that has none yet, and record it as archive_url in its Evidence."""
     if not _archiving():
         sys.exit("EVIDENCE_ARCHIVE is off: set EVIDENCE_ARCHIVE=1 to send quoted URLs to the Wayback Machine.")
     folder = Path(a.folder)
-    waiting = {}  # source metadata file -> Evidence files that quote it without a snapshot
+    waiting: dict[Path, list[Path]] = {}  # source metadata file -> Evidence files that quote it without a snapshot
     for f in sorted((folder / "evidence").glob("E-*.md")):
         fm = _front(f.read_text(encoding="utf-8"))
         if fm.get("archive_url") or not fm.get("source_file"):
@@ -1015,13 +1032,13 @@ CALC_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul
             ast.Pow: operator.pow}
 
 
-def _calc_result(formula):
+def _calc_result(formula: str) -> tuple[decimal.Decimal, list[tuple[str, str]], list[str], str]:
     """(result, [(id, value text)], [constant text], shown formula) of a calc formula, or ValueError.
 
     An operand is <Evidence ID>:<number as a plain decimal>; any other number is a constant."""
-    operands = []
+    operands: list[tuple[str, str]] = []
 
-    def placeholder(m):
+    def placeholder(m: re.Match[str]) -> str:
         operands.append((m[1], m[2]))
         return f"_v{len(operands) - 1}"
     expr = CALC_OPERAND.sub(placeholder, formula.replace("×", "*").replace("÷", "/").replace("−", "-"))
@@ -1029,9 +1046,9 @@ def _calc_result(formula):
         tree = ast.parse(expr, mode="eval")
     except SyntaxError as e:
         raise ValueError(f"not a formula: {e.msg}") from None
-    constants = []
+    constants: list[str] = []
 
-    def ev(node):
+    def ev(node: ast.AST) -> decimal.Decimal:
         if isinstance(node, ast.BinOp) and type(node.op) in CALC_OPS:
             left, right = ev(node.left), ev(node.right)
             if isinstance(node.op, ast.Pow) and abs(right) > 100:
@@ -1047,6 +1064,7 @@ def _calc_result(formula):
             return decimal.Decimal(operands[int(node.id[2:])][1])
         if isinstance(node, ast.Constant) and type(node.value) in (int, float):
             text = ast.get_source_segment(expr, node)
+            assert text is not None  # a parsed node has a position
             constants.append(text)
             return decimal.Decimal(text)
         raise ValueError(f"only numbers, Evidence operands (E-PRO-003:1234.5), + - * / ** and brackets are allowed, "
@@ -1060,7 +1078,7 @@ def _calc_result(formula):
     return result, operands, constants, shown
 
 
-def _calc_fmt(d):
+def _calc_fmt(d: decimal.Decimal) -> str:
     """A result to 6 significant digits, never fewer than its whole part."""
     q = d.quantize(decimal.Decimal(1).scaleb(min(0, d.adjusted() - 5)), rounding=decimal.ROUND_HALF_UP)
     s = format(q, "f")
@@ -1070,10 +1088,10 @@ def _calc_fmt(d):
 AT_WINDOW = 200  # how near an --at phrase must stand to its number, in characters either side
 
 
-def _calc_at(specs):
+def _calc_at(specs: Iterable[str]) -> dict[tuple[str, str], list[str]]:
     """--at "E-ID:value=phrase" options (or the at: line of a calc) → {(id, value): [phrase, …]}. An input used
     twice for two passages with the same number gets one phrase for each."""
-    out = {}
+    out: dict[tuple[str, str], list[str]] = {}
     for spec in specs:
         m = re.fullmatch(rf"\s*{OPERAND}\s*=\s*(.+?)\s*", spec)
         if not m or "|" in m[3]:
@@ -1082,12 +1100,16 @@ def _calc_at(specs):
     return out
 
 
-def _calc_inputs(folder, operands, at=None, strict=False):
+def _calc_inputs(folder: Path, operands: Sequence[tuple[str, str]],
+                 at: Mapping[tuple[str, str], list[str]] | None = None,
+                 strict: bool = False) -> tuple[list[tuple[str, str, str]], list[str]]:
     """For each distinct operand, the passage of that Evidence's Quote or Context where its value stands, or a
     problem. at maps (id, value) to words that stand next to the number, to pick its passage. With strict (when
     a calc is written), a value that stands in more than one passage needs those words."""
     import numcheck
-    at, found, problems = at or {}, [], []
+    at = at or {}
+    found: list[tuple[str, str, str]] = []
+    problems: list[str] = []
     for eid, val in dict.fromkeys(operands):
         p = folder / "evidence" / f"{eid}.md"
         if not p.exists():
@@ -1098,7 +1120,7 @@ def _calc_inputs(folder, operands, at=None, strict=False):
             problems.append(f"{eid} failed the Audit")
         v = decimal.Decimal(val)
 
-        def passages(phrase=None):
+        def passages(phrase: str | None = None) -> list[str]:
             """The passages where the value stands, nearest to the phrase first (only those within AT_WINDOW)."""
             hits = []
             words = re.compile(r"\s+".join(map(re.escape, phrase.split())), re.I) if phrase else None
@@ -1139,7 +1161,7 @@ def _calc_inputs(folder, operands, at=None, strict=False):
     return found, problems
 
 
-def cmd_calc(a):
+def cmd_calc(a: argparse.Namespace) -> None:
     folder = Path(a.folder)
     out = folder / "evidence" / f"{a.id}.md"
     if out.exists() and not a.force:
@@ -1177,7 +1199,7 @@ def cmd_calc(a):
     print(f"wrote evidence/{a.id}.md: {shown} = {res}")
 
 
-def _calc_verify(folder, fm):
+def _calc_verify(folder: Path, fm: Mapping[str, str]) -> str:
     """recomputed | differs: … | input: … for a calc Evidence file."""
     try:
         result, operands, _, _ = _calc_result(fm.get("formula", ""))
@@ -1194,16 +1216,16 @@ def _calc_verify(folder, fm):
     return "recomputed" if res == fm.get("result") else f"differs: now {res}, file says {fm.get('result')}"
 
 
-def _section(text, name):
+def _section(text: str, name: str) -> str:
     m = re.search(rf"^## {name}\s*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
     if not m:
         return ""
     return " ".join(ln.lstrip(">").strip() for ln in m.group(1).splitlines() if ln.startswith(">"))
 
 
-def _front(text):
+def _front(text: str) -> dict[str, str]:
     m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
-    out = {}
+    out: dict[str, str] = {}
     for ln in (m.group(1).splitlines() if m else []):
         if ":" in ln:
             k, v = ln.split(":", 1)
@@ -1211,7 +1233,8 @@ def _front(text):
     return out
 
 
-def _live_paras(folder, url, pq, pscript, rendered):
+def _live_paras(folder: Path, url: str, pq: Meta | None, pscript: str | None,
+                rendered: bool) -> tuple[list[str] | Exception, list[str], str | None]:
     """(paragraphs, notes, sha256 of the downloaded bytes) for the live source, or (the exception, [], None).
 
     The hash is given only for a plain download, the one case where the cache stores the same bytes."""
@@ -1232,13 +1255,13 @@ def _live_paras(folder, url, pq, pscript, rendered):
         return e, [], None
 
 
-def _site_down(err):
+def _site_down(err: Exception) -> bool:
     """The site failed to answer (connection, DNS, timeout, TLS, server error, blocked), as opposed to a page it
     says is gone (404, 410): an old snapshot must not vouch for a page its publisher removed."""
     return not (isinstance(err, urllib.error.HTTPError) and err.code in (404, 410))
 
 
-def _archived_paras(url, snapshot_url):
+def _archived_paras(url: str, snapshot_url: str | None) -> tuple[list[str] | Exception, str | None]:
     """(paragraphs, snapshot URL) of the given snapshot, or else of the latest one, or (the exception, None)."""
     try:
         snapshot_url = snapshot_url or _latest_snapshot(url)
@@ -1251,14 +1274,15 @@ def _archived_paras(url, snapshot_url):
         return e, None
 
 
-def cmd_verify(a):
+def cmd_verify(a: argparse.Namespace) -> None:
     folder = Path(a.folder)
     files = sorted((folder / "evidence").glob("E-*.md"))
     if a.ids:
         want = set(a.ids)
         files = [f for f in files if f.stem in want]
     print("| Evidence | cached copy | live source | note |\n|---|---|---|---|")
-    sources = {}
+    sources: dict[tuple[str, str | None, str, bool], tuple[list[str] | Exception, list[str], str | None]] = {}
+    archived: dict[tuple[str, str | None], tuple[list[str] | Exception, str | None]] = {}
     for f in files:
         text = f.read_text(encoding="utf-8")
         fm, quote = _front(text), _section(text, "Quote")
@@ -1281,7 +1305,7 @@ def cmd_verify(a):
                 cached = "file missing"
         live = "—"
         if url.startswith("http") and (a.live or not local):
-            rendered = bool(src) and src.endswith("-rendered.txt")
+            rendered = src is not None and src.endswith("-rendered.txt")
             pmeta = (folder / src).with_suffix(".json") if src else None
             pinfo = json.loads(pmeta.read_text(encoding="utf-8")) if pmeta and pmeta.exists() else {}
             pq, pscript = pinfo.get("post_query"), pinfo.get("script")
@@ -1291,10 +1315,10 @@ def cmd_verify(a):
             paras, how, sha = sources[key]
             if isinstance(paras, Exception) and _site_down(paras) and not (pq or pscript or rendered):
                 # a plain web page whose site is down: check the Wayback Machine (a removed page, 404/410, is not)
-                akey = ("archive", url, fm.get("archive_url"))
-                if akey not in sources:
-                    sources[akey] = _archived_paras(url, fm.get("archive_url"))
-                apara, snap = sources[akey]
+                akey = (url, fm.get("archive_url"))
+                if akey not in archived:
+                    archived[akey] = _archived_paras(url, fm.get("archive_url"))
+                apara, snap = archived[akey]
                 note.append(f"live: {type(paras).__name__}: {str(paras)[:60]}")
                 if isinstance(apara, Exception):
                     live = "unreachable"
@@ -1315,7 +1339,7 @@ def cmd_verify(a):
         print(f"| {f.stem} | {cached} | {live} | {'; '.join(note)} |")
 
 
-def cmd_numbers(a):
+def cmd_numbers(a: argparse.Namespace) -> None:
     """Advisory NUMBER check of case files: exit 0 whatever it finds, non-zero only for a missing file."""
     import ledger
     import numcheck
@@ -1325,7 +1349,8 @@ def cmd_numbers(a):
             sys.exit(f"{f}: no such case file")
     for f in map(Path, a.files):
         lines = f.read_text(encoding="utf-8").splitlines()
-        blocks, cur = [], None  # (header line index, header Evidence IDs, body end)
+        blocks: list[tuple[int, list[str], int]] = []
+        cur: tuple[int, list[str]] | None = None  # (header line index, header Evidence IDs, body end)
         for i, ln in enumerate(lines):
             m = ledger.CLAIM_RE.match(ln) or ledger.RESP_RE.match(ln)
             if m or ln.startswith("##"):
@@ -1342,7 +1367,7 @@ def cmd_numbers(a):
                     print(p)
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 

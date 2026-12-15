@@ -8,6 +8,7 @@ the Report's precision: "EUR 80 million" matches "79,6 mio EUR", "EUR 1.2 billio
 and "80" does not match "75". Signs are ignored, because a table's "−53" is the Report's "a loss of 53".
 """
 import re
+from collections.abc import Collection, Iterable
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
@@ -39,19 +40,19 @@ class Num:
     word after it, and whether a percent sign or word follows it."""
     __slots__ = ("text", "start", "values", "scale", "pct")
 
-    def __init__(self, text, start, values, scale, pct=False):
+    def __init__(self, text: str, start: int, values: set[tuple[Decimal, int]], scale: Decimal, pct: bool = False) -> None:
         self.text, self.start, self.values, self.scale, self.pct = text, start, values, scale, pct
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"Num({self.text!r}, {sorted(str(v) for v, _ in self.values)}, scale={self.scale})"
 
 
-def readings(s):
+def readings(s: str) -> set[tuple[Decimal, int]]:
     """Every (value, decimals) a written number can mean, in the English and the Slovenian convention."""
     s = re.sub(f"[{SPACES}]", "", s)
     if not re.search(r"[.,]", s):
         return {(Decimal(s), 0)}
-    out = set()
+    out: set[tuple[Decimal, int]] = set()
     for thou, dec in ((",", "."), (".", ",")):
         groups = s.split(dec)
         if len(groups) > 2:
@@ -69,7 +70,7 @@ def readings(s):
     return out
 
 
-def _is_reference(masked, m):
+def _is_reference(masked: str, m: re.Match[str]) -> bool:
     """A number that names something rather than measuring it: an article, page or case number, an ID, a year,
     a Slovenian ordinal or a vote count."""
     before, after = masked[max(0, m.start() - 40):m.start()], masked[m.end():m.end() + 12]
@@ -83,7 +84,7 @@ def _is_reference(masked, m):
     return bool(re.search(r"(?:[A-Za-z]-|\d/|\d:|(?:19|20)\d\d[-–/])$", before) or re.match(r"[/:]\d", after))
 
 
-def numbers(text, quantities_only=True):
+def numbers(text: str, quantities_only: bool = True) -> list[Num]:
     """The numbers in a text. With quantities_only (for prose that cites Evidence), dates, years, IDs and
     article, page or case numbers are left out; an Evidence file keeps every number, so any of them can match."""
     masked = DATE_RE.sub(lambda m: " " * len(m.group(0)), text) if quantities_only else text
@@ -101,11 +102,11 @@ def numbers(text, quantities_only=True):
     return found
 
 
-def _round(q, d):
+def _round(q: Decimal, d: int) -> Decimal:
     return q.quantize(Decimal(1).scaleb(-d), rounding=ROUND_HALF_UP)
 
 
-def matches(n, pool):
+def matches(n: Num, pool: Iterable[Num]) -> bool:
     """Whether Num n is one of the Nums in pool: the same quantity, the pool's number rounded to n's precision.
     A pool number without a scale word is also read at n's scale (a table headed "mio EUR")."""
     for v, d in n.values:
@@ -120,13 +121,13 @@ def matches(n, pool):
     return False
 
 
-def section(text, name):
+def section(text: str, name: str) -> str:
     """The blockquoted lines of a "## <name>" section of an Evidence file, joined."""
     m = re.search(rf"^## {name}\s*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
     return " ".join(ln.lstrip(">").strip() for ln in m.group(1).splitlines() if ln.startswith(">")) if m else ""
 
 
-def evidence_numbers(text, translation=True):
+def evidence_numbers(text: str, translation: bool = True) -> list[Num]:
     """Every number in an Evidence file's Quote and Context (both verbatim from the source), and its Translation."""
     names = ("Quote", "Context") + (("Translation",) if translation else ())
     return [n for name in names for n in numbers(section(text, name), quantities_only=False)]
@@ -139,21 +140,22 @@ PERCENT_UNIT = re.compile(r"%|\bper ?cent|\bodstot", re.I)
 SHARE_UNIT = re.compile(r"\b(?:share|rate|ratio|fraction|delež\w*|stopnj\w*)\b", re.I)
 
 
-def unit_scale(unit):
+def unit_scale(unit: str | None) -> Decimal:
     """The scale word in a figure's unit ("EUR million" → 10**6), or 1."""
-    for m in re.finditer(r"\b(?=\w)", unit or ""):
+    unit = unit or ""
+    for m in re.finditer(r"\b(?=\w)", unit):
         for rx, mult in SCALES:
             if rx.match(unit, m.start()):
                 return mult
     return Decimal(1)
 
 
-def value_matches(v, unit, pool):
+def value_matches(v: float, unit: str | None, pool: Collection[Num]) -> bool:
     """Whether a figure value (a JSON number in the figure's unit, such as "EUR million") is one of the Nums in
     pool, rounded to the value's precision (80.0 is read as 80); a percentage may be a fraction in the Evidence,
     and a share a percentage (see PERCENT_UNIT)."""
     d = Decimal(repr(v)).normalize()
-    num = lambda k: Num(str(v), 0, {(abs(d), max(0, -d.as_tuple().exponent))}, unit_scale(unit) * k)  # noqa: E731
+    num = lambda k: Num(str(v), 0, {(abs(d), max(0, -int(d.as_tuple().exponent)))}, unit_scale(unit) * k)  # noqa: E731
     if matches(num(1), pool):
         return True
     if PERCENT_UNIT.search(unit or ""):
@@ -167,15 +169,17 @@ def value_matches(v, unit, pool):
 SENTENCE_RE = re.compile(r"(?<=[.!?])\s+(?=[A-ZČŠŽ(\"“„»*])")
 
 
-def check_prose(text, name, evdir, extra_ids=None, first_line=1):
+def check_prose(text: str, name: str, evdir: str | Path, extra_ids: Iterable[str] | None = None,
+                first_line: int = 1) -> list[str]:
     """NUMBER problems: in each sentence (or table row) that cites Evidence, the numbers that none of the cited
     Evidence files states. A sentence that cites nothing is not checked; nor is a fenced or HTML block.
     With extra_ids (a case file's Claim: the header's Evidence), every sentence is also checked against those,
     cited or not. first_line is the number of the text's first line in its file."""
-    pools, problems = {}, []
+    pools: dict[str, list[Num] | None] = {}
+    problems: list[str] = []
     extra_ids = list(extra_ids or [])
 
-    def pool(eid):
+    def pool(eid: str) -> list[Num] | None:
         if eid not in pools:
             p = Path(evdir) / f"{eid}.md"
             pools[eid] = evidence_numbers(p.read_text(encoding="utf-8")) if p.exists() else None

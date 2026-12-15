@@ -16,19 +16,20 @@ import json
 import sys
 from pathlib import Path
 
-from playwright.sync_api import Error, sync_playwright
+# playwright is a uv-script-only dependency (not installed for mypy), so it has no stubs here.
+from playwright.sync_api import Browser, Error, Playwright, sync_playwright  # type: ignore[import-not-found]
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
 
-def fallback_executables():
+def fallback_executables() -> list[str]:
     root = Path.home() / ".cache" / "ms-playwright"
     found = sorted(root.glob("chromium_headless_shell-*/*/chrome-headless-shell"), reverse=True)
     found += sorted(root.glob("chromium-*/chrome-linux*/chrome"), reverse=True)
     return [str(p) for p in found]
 
 
-def launch(p):
+def launch(p: Playwright) -> Browser:
     try:
         return p.chromium.launch()
     except Error as e:
@@ -42,7 +43,7 @@ def launch(p):
     sys.exit("No Chromium found. Run: uv run --with playwright==1.65.2 playwright install chromium-headless-shell")
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("url")
     ap.add_argument("--wait-ms", type=int, default=3000, help="extra wait after network idle (default 3000)")
