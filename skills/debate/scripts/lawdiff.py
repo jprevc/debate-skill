@@ -94,7 +94,7 @@ def act_name(s: str) -> str:
     return m[1] if m else ""
 
 
-def act_section(articles: list[tuple[str, str]], name: str, wanted: str | None = None) -> list[tuple[str, str]]:
+def act_section(articles: list[tuple[str, str]], name: str, *, wanted: str | None = None) -> list[tuple[str, str]]:
     """The bill's amending articles on the act called `name`: from the article that cites it ("V Zakonu o …
     (Uradni list …)") up to the next act's first article or the first article with a title (a provision of the
     bill's own, not an amendment). With `wanted` ("15,16,17"), exactly those articles."""

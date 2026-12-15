@@ -226,7 +226,7 @@ def _render(url: str) -> tuple[bytes, str, Meta]:
     return out["html"].encode("utf-8"), "text/html; charset=utf-8", out
 
 
-def fetch_to_cache(folder: Path | str, url: str, refresh: bool = False, render: bool = False,
+def fetch_to_cache(folder: Path | str, url: str, *, refresh: bool = False, render: bool = False,
                    archive: bool = False) -> tuple[Path, Meta]:
     if render and archive:
         raise ValueError("--render and --archive don't combine: the archive keeps what the site served")
@@ -345,7 +345,7 @@ _TRANS = str.maketrans({"„": '"', "“": '"', "”": '"', "«": '"', "»": '"'
                         "–": "-", "—": "-", "‑": "-", " ": " ", "­": ""})
 
 
-def norm(s: str, fold_accents: bool = False) -> str:
+def norm(s: str, *, fold_accents: bool = False) -> str:
     s = unicodedata.normalize("NFKC", s).translate(_TRANS).casefold()
     if fold_accents:
         s = "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c))
@@ -377,12 +377,12 @@ def print_hits(lines: Sequence[str], keywords: Sequence[str], max_hits: int) -> 
             print(f"L{i}: {ln[:200]}")
         return
     for kw in keywords:
-        k = norm(kw, True)
-        hits = [i for i, ln in enumerate(lines, 1) if k in norm(ln, True)]
+        k = norm(kw, fold_accents=True)
+        hits = [i for i, ln in enumerate(lines, 1) if k in norm(ln, fold_accents=True)]
         print(f"== '{kw}': {len(hits)} paragraph(s)" + (f", first {max_hits} shown" if len(hits) > max_hits else ""))
         for i in hits[:max_hits]:
             ln = lines[i - 1]
-            pos = norm(ln, True).find(k)
+            pos = norm(ln, fold_accents=True).find(k)
             start = max(0, pos - 110)
             snippet = ln[start:start + 260]
             print(f"L{i}: {'…' if start else ''}{snippet}{'…' if start + 260 < len(ln) else ''}")
@@ -390,7 +390,7 @@ def print_hits(lines: Sequence[str], keywords: Sequence[str], max_hits: int) -> 
 
 def cmd_fetch(a: argparse.Namespace) -> None:
     try:
-        txt, info = fetch_to_cache(a.folder, a.url, a.refresh, a.render, a.archive)
+        txt, info = fetch_to_cache(a.folder, a.url, refresh=a.refresh, render=a.render, archive=a.archive)
     except Exception as e:  # noqa: BLE001 - report any failure as one line
         print(f"FAILED {a.url}: {type(e).__name__}: {e}")
         hint = "" if a.render or a.archive else \
@@ -409,9 +409,9 @@ def cmd_fetch(a: argparse.Namespace) -> None:
         print("note: very little text; if the page needs JavaScript, retry with --render.")
     print_hits(lines, a.keywords, a.max)
     if info.get("links"):
-        ks = [norm(k, True) for k in a.keywords]
+        ks = [norm(k, fold_accents=True) for k in a.keywords]
         links = [link for link in info["links"]
-                 if DOC_LINK.search(link[1]) or any(k in norm(link[0] + " " + link[1], True) for k in ks)]
+                 if DOC_LINK.search(link[1]) or any(k in norm(link[0] + " " + link[1], fold_accents=True) for k in ks)]
         print(f"== document links and links matching the keywords ({len(links)}{', first 25 shown' if len(links) > 25 else ''}); fetch one to read it:")
         for text, href in links[:25]:
             print(f"  {text[:80] or '(no text)'} -> {href}")
@@ -450,15 +450,15 @@ def work_dir(folder: Path | str) -> Path:
 
 def cmd_sources(a: argparse.Namespace) -> None:
     files = Path(a.folder) / "evidence" / "files"
-    ks = [norm(k, True) for k in a.keywords]
+    ks = [norm(k, fold_accents=True) for k in a.keywords]
     rows = []
     for txt in sorted(files.rglob("*.txt")):
         meta = txt.with_suffix(".json")
         info = json.loads(meta.read_text(encoding="utf-8")) if meta.exists() else {}
         label = " ".join([txt.name, info.get("title", ""), info.get("url", "")])
-        body = norm(txt.read_text(encoding="utf-8", errors="replace"), True) if ks else ""
+        body = norm(txt.read_text(encoding="utf-8", errors="replace"), fold_accents=True) if ks else ""
         hits = {k: body.count(k) for k in ks}
-        if ks and not (any(k in norm(label, True) for k in ks) or any(hits.values())):
+        if ks and not (any(k in norm(label, fold_accents=True) for k in ks) or any(hits.values())):
             continue
         rows.append((txt, info, hits))
     print(f"{len(rows)} cached source(s){' matching ' + ', '.join(a.keywords) if ks else ''}:")
@@ -476,7 +476,7 @@ def _px_url(table: str, base: str) -> str:
     return table if table.startswith("http") else f"{base.rstrip('/')}/{table}"
 
 
-def _px_json(url: str, body: Mapping[str, Any] | None = None) -> tuple[bytes, str]:
+def _px_json(url: str, *, body: Mapping[str, Any] | None = None) -> tuple[bytes, str]:
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, headers={"User-Agent": UA, "Content-Type": "application/json"})
     for attempt in range(4):  # PxWeb servers rate-limit (typically ~30 calls / 10 s) and reset connections
@@ -524,7 +524,7 @@ def _px_rows(raw: bytes, ctype: str) -> list[str]:
 
 
 def px_fetch_to_cache(folder: Path | str, url: str, query: list[dict[str, Any]],
-                      refresh: bool = False) -> tuple[Path, Meta]:
+                      *, refresh: bool = False) -> tuple[Path, Meta]:
     body = {"query": query, "response": {"format": "csv"}}
     web = Path(folder) / "evidence" / "files" / "web"
     web.mkdir(parents=True, exist_ok=True)
@@ -533,7 +533,7 @@ def px_fetch_to_cache(folder: Path | str, url: str, query: list[dict[str, Any]],
     if txt.exists() and not refresh:
         return txt, json.loads(meta.read_text(encoding="utf-8"))
     title = json.loads(_px_json(url)[0]).get("title", "")
-    raw, ctype = _px_json(url, body)
+    raw, ctype = _px_json(url, body=body)
     paras = _px_rows(raw, ctype)
     txt.write_text("\n".join(paras) + "\n", encoding="utf-8")
     info = {"url": url, "fetched": datetime.date.today().isoformat(), "content_type": ctype, "kind": "pxweb",
@@ -578,9 +578,9 @@ def _pxweb(a: argparse.Namespace) -> None:
             v = next((v for v in d["variables"] if v["code"] == a.args[1]), None)
             if not v:
                 sys.exit(f"no variable {a.args[1]}")
-            kw = norm(" ".join(a.args[2:]), True)
+            kw = norm(" ".join(a.args[2:]), fold_accents=True)
             for c, t in zip(v["values"], v["valueTexts"], strict=False):
-                if kw in norm(t, True):
+                if kw in norm(t, fold_accents=True):
                     print(f"{c}={t}")
     else:  # fetch
         if not a.args:
@@ -588,7 +588,7 @@ def _pxweb(a: argparse.Namespace) -> None:
         if not a.folder:
             sys.exit("pxweb fetch needs --folder <debate folder>")
         url = _px_url(a.args[0], a.base)
-        txt, info = px_fetch_to_cache(a.folder, url, _px_query(a.args[1:]), a.refresh)
+        txt, info = px_fetch_to_cache(a.folder, url, _px_query(a.args[1:]), refresh=a.refresh)
         print(f"cached: {txt.relative_to(Path(a.folder))}  [pxweb, {info['paragraphs'] - 1} rows]  {info['title']}")
         lines = txt.read_text(encoding="utf-8").splitlines()
         for i, ln in enumerate(lines[:a.max + 1], 1):
@@ -1104,7 +1104,7 @@ def _calc_at(specs: Iterable[str]) -> dict[tuple[str, str], list[str]]:
 
 
 def _calc_inputs(folder: Path, operands: Sequence[tuple[str, str]],
-                 at: Mapping[tuple[str, str], list[str]] | None = None,
+                 *, at: Mapping[tuple[str, str], list[str]] | None = None,
                  strict: bool = False) -> tuple[list[tuple[str, str, str]], list[str]]:
     """For each distinct operand, the passage of that Evidence's Quote or Context where its value stands, or a
     problem. at maps (id, value) to words that stand next to the number, to pick its passage. With strict (when
@@ -1177,7 +1177,7 @@ def cmd_calc(a: argparse.Namespace) -> None:
         at = _calc_at(a.at)
     except ValueError as e:
         sys.exit(f"FAILED: {e}")
-    found, problems = _calc_inputs(folder, operands, at, strict=True)
+    found, problems = _calc_inputs(folder, operands, at=at, strict=True)
     if problems:
         sys.exit("FAILED: " + "; ".join(problems) + ". Copy each input from its Evidence as a plain decimal "
                  "(36,83 % → 36.83; 1.195 mio → 1195), or quote the Evidence that states it first.")
@@ -1212,7 +1212,7 @@ def _calc_verify(folder: Path, fm: Mapping[str, str]) -> str:
         at = _calc_at(fm["at"].split(" | ") if fm.get("at") else [])
     except ValueError as e:
         return f"at: {e}"
-    _, problems = _calc_inputs(folder, operands, at)
+    _, problems = _calc_inputs(folder, operands, at=at)
     if problems:
         return "input: " + "; ".join(problems)
     res = _calc_fmt(result)
@@ -1246,7 +1246,7 @@ def _live_paras(folder: Path, url: str, pq: Meta | None, pscript: str | None,
             if pscript:
                 return _data_rows(_run_data_script(folder / pscript)[0]["rows"]), ["re-ran script"], None
             if pq:
-                raw, ctype = _px_json(url, pq)
+                raw, ctype = _px_json(url, body=pq)
                 return _px_rows(raw, ctype), ["re-queried"], None
             if rendered:
                 raw, ctype, _ = _render(url)
@@ -1392,7 +1392,7 @@ def cmd_lawdiff(a: argparse.Namespace) -> None:
     law = lawdiff.law_articles(law_lines)
     name = lawdiff.act_name(lmeta.get("title", "")) or lawdiff.act_name(
         next((ln for ln in law_lines if lawdiff.act_name(ln)), ""))
-    section = lawdiff.act_section(lawdiff.bill_articles(bill_lines), name, a.articles)
+    section = lawdiff.act_section(lawdiff.bill_articles(bill_lines), name, wanted=a.articles)
     if not section:
         sys.exit(f"no article of the bill cites the act '{name}' as 'V Zakonu {name} (Uradni list …)': "
                  "name the amending articles with --articles")

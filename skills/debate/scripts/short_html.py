@@ -139,7 +139,7 @@ def ev_link(i: str) -> str:
     return f'<a class="ev" href="{R.EVDIR}/{i}.md">{i}</a>'
 
 
-def inline(t: str, chips: bool = True) -> str:
+def inline(t: str, *, chips: bool = True) -> str:
     """The inline Markdown the Report and the template use: Evidence links, other links, bold, italics."""
     t = html.escape(t.strip(), quote=False)
     t = re.sub(rf"\[({R.EID})\]\([^)]*\)", lambda m: ev_link(m.group(1)), t)
@@ -290,7 +290,7 @@ def pinned_sides(spec: Mapping[str, Any] | None) -> set[str]:
 
 
 def deep_panel(dim: str, rdims: Mapping[str, Mapping[str, list[str]]], card: Mapping[str, str], sfx: str,
-               has_conf: bool, heading: str = "h4") -> str:
+               has_conf: bool, *, heading: str = "h4") -> str:
     """Returns the HTML for one dimension's expandable deep part: the dimension's blocks, what each side concedes,
     the shortened exchange, and links to the full chapter (and confidence section) of the long report.
 
@@ -329,7 +329,7 @@ def deep_panel(dim: str, rdims: Mapping[str, Mapping[str, list[str]]], card: Map
     return h + f'<p class="deeplinks">{links}</p></div>'
 
 
-def details(inner: str, sub: str | None = None) -> str:
+def details(inner: str, *, sub: str | None = None) -> str:
     sub = S["more_sub"] if sub is None else sub
     return (f'<details class="deep"><summary>{esc(S["more"])} <span class="sum-sub">{esc(sub)}</span></summary>'
             f'<div class="deep-body">{inner}</div></details>')
@@ -482,7 +482,7 @@ def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path
                 problems.append(f"SHORT {head}: Dimension '{d}' is not a '### ' heading in Section 2 of {rp.name}")
                 continue
             attached.append(d)
-            h += f'<div class="deep-solo" id="d-{slug(d)}">' + details(deep_panel(d, rdims, {}, sfx, has_conf, "h3"), d) + "</div>"
+            h += f'<div class="deep-solo" id="d-{slug(d)}">' + details(deep_panel(d, rdims, {}, sfx, has_conf, heading="h3"), sub=d) + "</div>"
         out["figures"] = h + "</section>"
     # dimension cards (read before the strength section, which links to them)
     cards = []
@@ -525,7 +525,7 @@ def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path
                 if not g:
                     continue
                 uq_items = "".join(f'<li><i class="u {CHIP_CLASS[st]}" aria-hidden="true"></i>'
-                                + (f'<a href="#{anchor[d]}">{inline(q, False)}</a>' if d in anchor else inline(q, False)) + "</li>"
+                                + (f'<a href="#{anchor[d]}">{inline(q, chips=False)}</a>' if d in anchor else inline(q, chips=False)) + "</li>"
                                 for _, q, d in g)
                 groups += (f'<div class="ugroup"><div class="uhead"><b>{len(g)}</b> {esc(S["groups"][st])}</div>'
                            f'<ul class="uq">{uq_items}</ul></div>')
@@ -662,7 +662,7 @@ def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path
 <div class="toc-links">{nav}</div>
 </div></nav>
 <header class="top" id="top">
-<h1>{inline(title, False)}</h1>
+<h1>{inline(title, chips=False)}</h1>
 <p class="lede">{inline(lede)}</p>
 <div class="meta">{inline(meta)} · {esc(S["full_text"])} <a href="report{sfx}.html">{esc(S["full"])}</a><span class="hint">{esc(S["hint"])}</span></div>
 <p class="notice">{esc(S["notice"])}</p>
@@ -697,7 +697,7 @@ def main(args: list[str]) -> None:
         del args[i:i + 2]
     folder, outdir = R.layout(Path(args[0]))
     R.EVDIR = urllib.parse.quote(os.path.relpath(folder / "evidence", outdir))
-    _, _, report_lang = R.read_motion(folder, lang)
+    _, _, report_lang = R.read_motion(folder, lang=lang)
     code = lang or R.LANG_NAMES.get(report_lang.lower(), "en" if not report_lang else None)
     if code not in SUI:
         problems.append(f"LANG {lang or report_lang}: no interface strings for the short report; using English")

@@ -102,7 +102,7 @@ def _is_reference(masked: str, m: re.Match[str]) -> bool:
     return bool(re.search(r"(?:[A-Za-z]-|\d/|\d:|(?:19|20)\d\d[-–/])$", before) or re.match(r"[/:]\d", after))
 
 
-def find_numbers(text: str, quantities_only: bool = True) -> list[Num]:
+def find_numbers(text: str, *, quantities_only: bool = True) -> list[Num]:
     """Returns the Nums found in a text, in reading order.
 
     :param text: the text to read.
@@ -152,7 +152,7 @@ def read_blockquote_section(text: str, name: str) -> str:
     return " ".join(ln.lstrip(">").strip() for ln in m.group(1).splitlines() if ln.startswith(">")) if m else ""
 
 
-def evidence_numbers(text: str, translation: bool = True) -> list[Num]:
+def evidence_numbers(text: str, *, translation: bool = True) -> list[Num]:
     """Returns every Num in an Evidence file's Quote and Context (both verbatim from the source) and its Translation.
 
     :param text: the Evidence file's text.
@@ -216,7 +216,7 @@ def _load_evidence_pool(pools: dict[str, list[Num] | None], evdir: str | Path, e
     return pools[evidence_id]
 
 
-def check_prose(text: str, name: str, evdir: str | Path, extra_ids: Iterable[str] | None = None,
+def check_prose(text: str, name: str, evdir: str | Path, *, extra_ids: Iterable[str] | None = None,
                 first_line: int = 1) -> list[str]:
     """Returns the NUMBER problems of a text: in each sentence (or table row) that cites Evidence, the numbers that
     none of the cited Evidence files states.
