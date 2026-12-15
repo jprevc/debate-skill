@@ -57,6 +57,7 @@ python3 <skill dir>/scripts/evidence.py calc <folder> "E-CON-B-040:5159.12 / (1 
         --method "The highest pension base (E-CON-B-040) is net; dividing by one minus the average rate of tax and contributions (E-PRO-B-046) gives the gross wage."
 ```
 
+- Before you finish a Turn, run `python3 <skill dir>/scripts/evidence.py numbers <folder> <case file>`: it lists the numbers in your Claims and responses that none of their Evidence states (arithmetic you did by hand, or a number cited to the wrong Evidence). Fix each with a calc, the right citation or a corrected number. It matches exactly: "EUR 25,800" does not match 25,795.6.
 - Write each input as `<Evidence ID>:<number>`, copied from that Evidence's Quote or Context as a plain decimal: `36,83 %` is `36.83`, `1.195 mio EUR` is `1195`. Any other number in the formula is a constant (`100`, `12` months). Formulas use `+ - * / **` and brackets.
 - When the number stands in more than one place in its Evidence (a long act, a table), `calc` lists the places and asks which: add `--at "<ID>:<number>=<words next to it>"`, with words from that passage, ideally including the number (`--at "E-PRIMARY-001:45=45 % minimalne letne plače"`). An input used twice for two passages with the same number gets one `--at` for each.
 - `calc` refuses an input that is not in its Evidence, an input that failed the Audit, and anything that is not arithmetic. It writes the formula and its result as the Quote, and each input with the passage it stands in.

@@ -200,3 +200,58 @@ class Figures(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CaseFileNumbers(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+        ev = self.folder / "evidence"
+        ev.mkdir()
+        (ev / "E-PRO-001.md").write_text(evidence("E-PRO-001", "Zneska 75 in 25.795,6 eura."), encoding="utf-8")
+        (ev / "E-PRO-002.md").write_text(evidence("E-PRO-002", "Stopnja je 12 %."), encoding="utf-8")
+        (ev / "E-PRO-003.md").write_text(evidence("E-PRO-003", "x", result="passed").replace("x", "Skupaj 100."), encoding="utf-8")
+        self.case = self.folder / "1-opening-pro.md"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_numbers(self, text):
+        self.case.write_text(text, encoding="utf-8")
+        return subprocess.run([sys.executable, str(SCRIPTS / "evidence.py"), "numbers", str(self.folder), str(self.case)],
+                              capture_output=True, text=True)
+
+    def claim(self, body, ev=" · Evidence: E-PRO-001", typ="Factual"):
+        return f"## Claims\n\n**PRO-1** · Dimension: Cost · Type: {typ}{ev}\n{body}\n\n**PRO-2** · Dimension: Cost · Type: Value\nWe think 999 matters.\n"
+
+    def test_a_number_missing_from_the_header_evidence_is_reported_with_its_line(self):
+        r = self.run_numbers(self.claim("Costs rose.\nIt is 80 euros."))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "NUMBER 1-opening-pro.md:5: 80 is in none of E-PRO-001")
+
+    def test_a_number_in_the_header_evidence_or_a_body_citation_passes(self):
+        self.assertEqual(self.run_numbers(self.claim("It is 75 euros.")).stdout, "")
+        r = self.run_numbers(self.claim("It is 12 percent ([E-PRO-002](x)).", ev=""))
+        self.assertEqual(r.stdout, "")
+
+    def test_a_response_is_checked_and_a_value_claim_is_skipped(self):
+        r = self.run_numbers("**Re CON-4** · Rebut · Evidence: E-PRO-001\nIt is 80.\n")
+        self.assertIn("NUMBER 1-opening-pro.md:2: 80 is in none of E-PRO-001", r.stdout)
+        self.assertEqual(self.run_numbers("**PRO-2** · Dimension: Cost · Type: Value\nWe think 999.\n").stdout, "")
+
+    def test_a_calc_result_is_accepted(self):
+        calc = subprocess.run([sys.executable, str(SCRIPTS / "evidence.py"), "calc", str(self.folder), "E-PRO-001:75 + E-PRO-002:12",
+                               "--id", "E-PRO-004", "--added-by", "PRO", "--stage", "opening", "--title", "T", "--method", "Sum."],
+                              capture_output=True, text=True)
+        self.assertEqual(calc.returncode, 0, calc.stderr)
+        r = self.run_numbers(self.claim("It is 87 euros.", ev=" · Evidence: E-PRO-004"))
+        self.assertEqual(r.stdout, "")
+
+    def test_precision_stays_exact(self):
+        out = self.run_numbers(self.claim("It is EUR 25,800 or 80."))
+        self.assertIn("25,800, 80 are in none of E-PRO-001", out.stdout)
+
+    def test_a_missing_file_is_a_usage_error(self):
+        r = subprocess.run([sys.executable, str(SCRIPTS / "evidence.py"), "numbers", str(self.folder), "nope.md"],
+                           capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
