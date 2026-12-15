@@ -21,6 +21,8 @@ Subcommands (run with -h for options):
   calc   <folder> "<formula>" --id ...  write an Evidence file that computes a number from numbers in other Evidence
                                         (--at ID:VALUE=WORDS picks the passage of a number that stands in several),
                                         e.g. "E-CON-001:1195 / E-PRO-004:63900 * 100"; verify recomputes it
+  numbers <folder> <case file> [...]    advisory: numbers in each Claim and response that none of its Evidence states
+                                        (the header's Evidence plus IDs in the body); NUMBER <file>:<line>: ... lines
   verify <folder> [ID ...] [--live]     check each Evidence quote against its cached source and/or the live URL,
                                         and recompute each calc
                                         (live: exact | partial | missing | unreachable, or unchanged when the
@@ -1312,6 +1314,33 @@ def cmd_verify(a):
         print(f"| {f.stem} | {cached} | {live} | {'; '.join(note)} |")
 
 
+def cmd_numbers(a):
+    """Advisory NUMBER check of case files: exit 0 whatever it finds, non-zero only for a missing file."""
+    import ledger
+    import numcheck
+    evdir = Path(a.folder) / "evidence"
+    for f in map(Path, a.files):
+        if not f.is_file():
+            sys.exit(f"{f}: no such case file")
+    for f in map(Path, a.files):
+        lines = f.read_text(encoding="utf-8").splitlines()
+        blocks, cur = [], None  # (header line index, header Evidence IDs, body end)
+        for i, ln in enumerate(lines):
+            m = ledger.CLAIM_RE.match(ln) or ledger.RESP_RE.match(ln)
+            if m or ln.startswith("##"):
+                if cur:
+                    blocks.append((*cur, i))
+                cur = (i, ledger.ID_RE.findall(ln)) if m else None
+        if cur:
+            blocks.append((*cur, len(lines)))
+        for i, hids, end in blocks:
+            body = "\n".join(lines[i + 1:end])
+            ids = list(dict.fromkeys(hids + [x or y for x, y in numcheck.LINK_RE.findall(body)]))
+            if ids:
+                for p in numcheck.check_prose(body, f.name, evdir, extra_ids=ids, first_line=i + 2):
+                    print(p)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1405,6 +1434,11 @@ def main():
                         "number stands in more than one place (repeatable)")
     p.add_argument("--force", action="store_true")
     p.set_defaults(fn=cmd_calc)
+
+    p = sub.add_parser("numbers", help="advisory: numbers in case-file Claims and responses that their Evidence does not state")
+    p.add_argument("folder")
+    p.add_argument("files", nargs="+", help="case files, as given")
+    p.set_defaults(fn=cmd_numbers)
 
     p = sub.add_parser("archive", help="snapshot quoted web pages in the Wayback Machine (needs EVIDENCE_ARCHIVE=1)")
     p.add_argument("folder")

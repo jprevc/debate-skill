@@ -167,10 +167,13 @@ def value_matches(v, unit, pool):
 SENTENCE_RE = re.compile(r"(?<=[.!?])\s+(?=[A-ZČŠŽ(\"“„»*])")
 
 
-def check_prose(text, name, evdir):
+def check_prose(text, name, evdir, extra_ids=None, first_line=1):
     """NUMBER problems: in each sentence (or table row) that cites Evidence, the numbers that none of the cited
-    Evidence files states. A sentence that cites nothing is not checked; nor is a fenced or HTML block."""
+    Evidence files states. A sentence that cites nothing is not checked; nor is a fenced or HTML block.
+    With extra_ids (a case file's Claim: the header's Evidence), every sentence is also checked against those,
+    cited or not. first_line is the number of the text's first line in its file."""
     pools, problems = {}, []
+    extra_ids = list(extra_ids or [])
 
     def pool(eid):
         if eid not in pools:
@@ -179,13 +182,13 @@ def check_prose(text, name, evdir):
         return pools[eid]
 
     fence = False
-    for i, line in enumerate(text.splitlines(), 1):
+    for i, line in enumerate(text.splitlines(), first_line):
         if line.lstrip().startswith("```"):
             fence = not fence
         if fence or line.lstrip().startswith("<"):
             continue
         for sent in [line] if line.lstrip().startswith("|") else SENTENCE_RE.split(line):
-            ids = list(dict.fromkeys(a or b for a, b in LINK_RE.findall(sent)))
+            ids = list(dict.fromkeys(extra_ids + [a or b for a, b in LINK_RE.findall(sent)]))
             known = [p for e in ids if (p := pool(e)) is not None]
             if not known:
                 continue  # cites nothing, or only missing files (reported elsewhere)
