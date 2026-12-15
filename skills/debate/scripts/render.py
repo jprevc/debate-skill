@@ -21,20 +21,28 @@ from playwright.sync_api import Error, sync_playwright
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
 
-def fallback_executables():
+def find_fallback_browsers():
+    """Returns the paths of the Chromium executables already in ~/.cache/ms-playwright, newest first; empty if none."""
     root = Path.home() / ".cache" / "ms-playwright"
     found = sorted(root.glob("chromium_headless_shell-*/*/chrome-headless-shell"), reverse=True)
     found += sorted(root.glob("chromium-*/chrome-linux*/chrome"), reverse=True)
     return [str(p) for p in found]
 
 
-def launch(p):
+def launch_chromium(p):
+    """Returns a launched headless Chromium, trying Playwright's own browser and then any cached one.
+
+    Exits with an install hint when no Chromium can be launched.
+
+    :param p: the running Playwright instance.
+    :raises Error: when Playwright's own browser fails to launch for a reason other than a missing executable.
+    """
     try:
         return p.chromium.launch()
     except Error as e:
         if "Executable doesn't exist" not in str(e):
             raise
-    for exe in fallback_executables():
+    for exe in find_fallback_browsers():
         try:
             return p.chromium.launch(executable_path=exe)
         except Error:
@@ -43,12 +51,13 @@ def launch(p):
 
 
 def main():
+    """Renders the page named on the command line and prints it as JSON on stdout (see the module docstring)."""
     ap = argparse.ArgumentParser()
     ap.add_argument("url")
     ap.add_argument("--wait-ms", type=int, default=3000, help="extra wait after network idle (default 3000)")
     a = ap.parse_args()
     with sync_playwright() as p:
-        browser = launch(p)
+        browser = launch_chromium(p)
         ctx = browser.new_context(user_agent=UA, ignore_https_errors=True, locale="sl-SI")
         page = ctx.new_page()
         resp = page.goto(a.url, wait_until="domcontentloaded", timeout=60_000)
