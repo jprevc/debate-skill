@@ -31,7 +31,7 @@ When a site is down, `fetch --archive` caches the latest Wayback Machine snapsho
 
 | Prefix | Added by |
 |---|---|
-| `E-PRIMARY-NNN` | main agent: the Primary Text |
+| `E-PRIMARY-NNN` | main agent: the Primary Text, and at Finish the calcs behind figure values the Judge computed (`--added-by PRIMARY`) |
 | `E-PRO-NNN`, `E-CON-NNN` | the Pro or Con Advocate |
 | `E-PRO-A-NNN`, `E-CON-B-NNN` | an Advocate assigned to group A, B, … |
 | `E-USER-NNN` | the user, in answer to an Evidence Request; the file goes in `../sources/` and its text is imported into `evidence/files/user-*.txt` |
@@ -64,7 +64,7 @@ python3 <skill dir>/scripts/evidence.py calc <folder> "E-CON-B-040:5159.12 / (1 
 - Euro amounts from different years are nominal. To compare them in real terms, quote a price index and calc `amount * index_target / index_base` (`reference/statistics.md`, Real and nominal amounts).
 - A Claim that rests on a calc is an Inference: cite the calc, and the Evidence of the inputs where the Claim uses their meaning.
 
-The Report is checked the same way: `report_html.py` prints a `NUMBER` line for every number in a sentence that none of the sentence's Evidence states, even rounded, and a `FIGURE` line for every value in `figures.json` that none of its Evidence states. A number you computed without a calc ends up as one of those lines.
+The Report is checked the same way: `report_html.py` prints a `NUMBER` line for every number in a sentence that none of the sentence's Evidence states, even rounded, and a `FIGURE` line for every value in `figures.json` that none of its Evidence states. A number you computed without a calc ends up as one of those lines. For a figure value the Judge computed, the Judge lists its formula and the main session makes the calc at Finish, so it is audited like any other.
 
 ## Source Tiers
 
