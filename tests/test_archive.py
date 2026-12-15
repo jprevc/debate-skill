@@ -235,7 +235,7 @@ class CompressedReply(Debate):
                 "available": True, "status": "200", "url": SNAPSHOT, "timestamp": "20260501083000"}}}).encode(), None),
             "https://web.archive.org/web/20260501083000id_/": (PAGE, encoding),
         }
-        encode = {"gzip": gzip.compress, "deflate": zlib.compress, None: lambda b: b}
+        encode: dict[str | None, Callable[[bytes], bytes]] = {"gzip": gzip.compress, "deflate": zlib.compress, None: lambda b: b}
 
         class Reply(io.BytesIO):
             def __init__(self, body: bytes, enc: str | None) -> None:

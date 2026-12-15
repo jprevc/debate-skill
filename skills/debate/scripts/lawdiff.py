@@ -34,20 +34,20 @@ class Unparsed(Exception):
     """An amending article lawdiff can't apply; it is shown as both full texts."""
 
 
-def _art(num):
+def _art(num: str) -> str:
     return num if "." in num else num + "."
 
 
-def one_line(s):
+def one_line(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-def strip_act_citation(body):
+def strip_act_citation(body: str) -> str:
     """An amending article's text on one line, without the act's citation that opens the first one."""
     return ACT_CITATION.sub("", one_line(body))
 
 
-def law_articles(lines):
+def law_articles(lines: list[str]) -> dict[str, Any]:
     """{'2.': {'num', 'title', 'paras'}} from a PIS consolidated text: each article's first appearance, up to the
     amending acts' provisions. A paragraph starts with (n); bullets and table rows join the paragraph above."""
     arts: dict[str, Any] = {}
@@ -72,7 +72,7 @@ def law_articles(lines):
     return arts
 
 
-def bill_articles(lines):
+def bill_articles(lines: list[str]) -> list[tuple[str, str]]:
     """[(num, body)] of a bill: an article heading stands alone at the end of a paragraph, outside quotation marks
     (a PDF extract may run it on after the previous paragraph's text)."""
     text = "\n".join(lines)
@@ -87,21 +87,21 @@ def bill_articles(lines):
     return [(m[1], tail.sub("", b).strip()) for m, b in zip(heads, bodies, strict=True)]
 
 
-def act_name(s):
+def act_name(s: str) -> str:
     """'Zakon o dohodnini (ZDoh-2) (PISRS)' and 'V Zakonu o dohodnini (Uradni list …' -> 'o dohodnini'."""
     s = one_line(unicodedata.normalize("NFKC", s).replace("­", "").casefold())
     m = re.search(r"\bzakon\w* (o .*?)\s*(?:\(|$)", s, re.I)
     return m[1] if m else ""
 
 
-def act_section(articles, name, wanted=None):
+def act_section(articles: list[tuple[str, str]], name: str, wanted: str | None = None) -> list[tuple[str, str]]:
     """The bill's amending articles on the act called `name`: from the article that cites it ("V Zakonu o …
     (Uradni list …)") up to the next act's first article or the first article with a title (a provision of the
     bill's own, not an amendment). With `wanted` ("15,16,17"), exactly those articles."""
     if wanted:
         keep = {_art(w.strip()) for w in wanted.split(",") if w.strip()}
         return [(n, b) for n, b in articles if n in keep]
-    out: list[Any] = []
+    out: list[tuple[str, str]] = []
     for n, b in articles:
         cites = re.match(r"^V Zakonu o ", b)
         if out and (cites or b.startswith("(")):
@@ -111,13 +111,13 @@ def act_section(articles, name, wanted=None):
     return out
 
 
-def abbreviation(title, lines):
+def abbreviation(title: str | None, lines: list[str]) -> str:
     """The act's abbreviation, from its title or else from the first lines of its text; '' if neither has one."""
     m = ABBREVIATION.search(title or "") or next((m for ln in lines[:30] if (m := ABBREVIATION.search(ln))), None)
     return m[1] if m else ""
 
 
-def amended_article(body):
+def amended_article(body: str) -> str:
     """The law article an amending article amends, for showing it when it can't be applied: the one its
     'V N. členu' names, else the first article it mentions; '?' if none."""
     text, _ = quoted(strip_act_citation(body))
@@ -125,7 +125,7 @@ def amended_article(body):
     return ref[1] if ref else "?"
 
 
-def quoted(body):
+def quoted(body: str) -> tuple[str, list[str]]:
     """The body with each top-level »…« replaced by ⟦i⟧, and the quoted texts."""
     out = ""
     quotes: list[str] = []
@@ -150,7 +150,7 @@ def quoted(body):
     return out, quotes
 
 
-def _numbered(text):
+def _numbered(text: str) -> list[str]:
     """Split a new text into its paragraphs (1), (2) … : a marker counts only in sequence, so a reference to
     'točka (12)' inside a sentence doesn't start a paragraph."""
     text, starts, n, pos = one_line(text), [], 1, 0
@@ -163,7 +163,7 @@ def _numbered(text):
     return head + [text[a:b].strip() for a, b in zip(starts, starts[1:] + [len(text)], strict=True)]
 
 
-def _new_article(text):
+def _new_article(text: str) -> tuple[str, list[str]]:
     """(title, paragraphs) of an article quoted in the bill."""
     text = one_line(text)
     m = re.match(rf"^{ARTICLE_NUM} člen (\([^()]*\) )?", text)
@@ -172,22 +172,22 @@ def _new_article(text):
     return "", _numbered(text)
 
 
-def render_article(num, title, paras):
+def render_article(num: str, title: str, paras: list[str]) -> str:
     return " ".join(x for x in [f"{num} člen", title, *paras] if x)
 
 
-def _ordinal(word):
+def _ordinal(word: str) -> int:
     word = word.lower()
     return next(i + 1 for i, s in sorted(enumerate(ORDINALS), key=lambda x: -len(x[1])) if word.startswith(s))
 
 
-def _ordinals(text):
+def _ordinals(text: str) -> list[int]:
     """'Tretji, četrti in peti' -> [3, 4, 5]; 'osmi do enajsti' -> [8, …, 11]."""
     ns = [_ordinal(w) for w in re.findall(ORDINAL, text, re.I)]
     return list(range(ns[0], ns[1] + 1)) if " do " in text and len(ns) == 2 else ns
 
 
-def _nth(n):
+def _nth(n: int) -> str:
     return f"{n}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10 if n not in (11, 12, 13) else 0, 'th')}"
 
 
@@ -195,19 +195,20 @@ class _Article:
     """An article being amended: its title and paragraphs, each remembering its number in the law in force, as the
     bill names paragraphs by the numbers they had before the change ("dosedanji sedmi odstavek")."""
 
-    def __init__(self, art):
-        self.title, self.paras = art["title"], []
+    def __init__(self, art: dict[str, Any]) -> None:
+        self.title: str = art["title"]
+        self.paras: list[dict[str, Any]] = []
         for p in art["paras"]:
             m = NUMBERED.match(p)
             self.paras.append({"old": int(m[1]) if m else None, "numbered": bool(m), "text": p[m.end():] if m else p})
 
-    def index(self, n):
+    def index(self, n: int) -> int:
         i = next((i for i, p in enumerate(self.paras) if p["old"] == n), None)
         if i is None:
             raise Unparsed(f"no {_nth(n)} paragraph in the consolidated text")
         return i
 
-    def new_number(self, n):
+    def new_number(self, n: int) -> int | None:
         """The number the old n-th paragraph has now, or None if it was struck out."""
         k = 0
         for p in self.paras:
@@ -216,7 +217,7 @@ class _Article:
                 return k
         return None
 
-    def rendered(self):
+    def rendered(self) -> tuple[str, list[str]]:
         out, k = [], 0
         for p in self.paras:
             k += p["numbered"]
@@ -224,7 +225,7 @@ class _Article:
         return self.title, out
 
 
-def _replace_text(text, old, new, where):
+def _replace_text(text: str, old: str, new: str, where: str) -> str:
     old = one_line(old)
     n = text.count(old)
     if n == 0:
@@ -235,27 +236,27 @@ def _replace_text(text, old, new, where):
     return re.sub(r" +([,.;:])", r"\1", re.sub(r"  +", " ", text)).strip()
 
 
-def _new_paras(text):
+def _new_paras(text: str) -> list[dict[str, Any]]:
     return [{"old": None, "numbered": bool(NUMBERED.match(p)), "text": NUMBERED.sub("", p)} for p in _numbered(text)]
 
 
-def apply_amendment(body, law):
+def apply_amendment(body: str, law: dict[str, Any]) -> dict[str, Any]:
     """{law article: (before, after)} for one amending article; before/after are (title, paragraphs) or None.
     `law` is law_articles() of the consolidated text. Raises Unparsed on a phrasing it doesn't read, or on a change
     it can't place exactly."""
     text, quotes = quoted(strip_act_citation(body))
     sentences = [s.strip() for s in re.split(r"(?<=[.⟧])\s+(?=[A-ZČŠŽ0-9])", text) if s.strip()]
     changes: dict[str, Any] = {}
-    edited = {}  # law article -> _Article being edited by "V N. členu …" sentences
+    edited: dict[str, _Article] = {}  # law article -> _Article being edited by "V N. členu …" sentences
     renumberings: dict[str, Any] = {}  # law article -> [(old paragraph number, the new number the bill gives it)]
-    target = None  # the law article the current sentence edits: the last one a "V N. členu" named
+    target: str | None = None  # the law article the current sentence edits: the last one a "V N. členu" named
 
-    def article(num):
+    def article(num: str) -> Any:
         if num not in law:
             raise Unparsed(f"{num} člen is not in the consolidated text")
         return law[num]
 
-    def quote(i):
+    def quote(i: str) -> str:
         return quotes[int(i)]
 
     for s in sentences:
@@ -285,7 +286,8 @@ def apply_amendment(body, law):
             raise Unparsed(f"phrasing not handled: {s[:100]}")
         if target not in edited:
             edited[target] = _Article(article(target))
-        art, scope = edited[target], None
+        art = edited[target]
+        scope: int | str | None = None
         m = re.match(rf"^(?:se )?v (?:dosedanj\w+ )?({ORDINAL}) odstavku(?:, ki postane ({ORDINAL}) odstavek,)? ", s, re.I)
         if m:
             scope, s = art.index(_ordinal(m[1])), s[m.end():]
@@ -300,7 +302,7 @@ def apply_amendment(body, law):
             scope, s = "title", s[m.end():]
         s = re.sub(r"^se ", "", s)
 
-        def edit(old, new, art=art, scope=scope):
+        def edit(old: str, new: str, art: _Article = art, scope: Any = scope) -> None:
             if scope == "title":
                 art.title = "(" + _replace_text(art.title.strip("()"), old, new, "title") + ")"
                 return
@@ -349,10 +351,10 @@ def apply_amendment(body, law):
             continue
         raise Unparsed(f"phrasing not handled: {s[:100]}")
     for num, art in edited.items():
-        for old, new in renumberings.get(num, []):  # the bill states the new numbers: they must agree with the edits
+        for old, want in renumberings.get(num, []):  # the bill states the new numbers: they must agree with the edits
             got = art.new_number(old)
-            if got != new:
-                raise Unparsed(f"the bill makes the old {_nth(old)} paragraph the {_nth(new)}, lawdiff "
+            if got != want:
+                raise Unparsed(f"the bill makes the old {_nth(old)} paragraph the {_nth(want)}, lawdiff "
                                f"{'the ' + _nth(got) if got else 'struck it out'}")
         a = law[num]
         changes[num] = ((a["title"], a["paras"]), art.rendered())

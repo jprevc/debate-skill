@@ -14,7 +14,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ### Checks
 
-The check: `uvx ruff@0.17.7 check .` and `uv run --with markdown==3.7 --with pytest==9.2.0 pytest tests`. CI (`.github/workflows/ci.yml`) runs the pytest command; adding `ruff check` to it is pending the owner (workflow files can't be pushed by the factory). While iterating, run one test file: `uv run --with markdown==3.7 --with pytest==9.2.0 pytest tests/<file>.py`.
+The check: `uvx ruff@0.17.7 check .`, `uv run --with mypy==1.13.0 --with markdown==3.7 --with pytest==9.2.0 mypy .` and `uv run --with markdown==3.7 --with pytest==9.2.0 pytest tests`. CI (`.github/workflows/ci.yml`) runs the pytest command; adding `ruff check` and `mypy .` to it is pending the owner (workflow files can't be pushed by the factory). While iterating, run one test file: `uv run --with markdown==3.7 --with pytest==9.2.0 pytest tests/<file>.py`.
 
 ### Coding standards
 

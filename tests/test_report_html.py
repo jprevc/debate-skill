@@ -45,7 +45,7 @@ SL_ITEMS = (
     ["**Ali stane več?** · Stanje: v prid strani Za — ocena kaže", "**Ali je zakonito?** · Stanje: nerazrešeno — ni sodbe"],
     ["Če dajete prednost hitrosti pred nadzorom, dokazi govorijo v prid strani Za, ker …"],
 )
-EXPECTED = [{"dim": "Public finances", "settled": 2, "factual": ["leaning Pro", "unsettled"], "value": 1}]
+EXPECTED: list[report_html.Crux] = [{"dim": "Public finances", "settled": 2, "factual": ["leaning Pro", "unsettled"], "value": 1}]
 
 
 @pytest.mark.parametrize("labels,items", [
