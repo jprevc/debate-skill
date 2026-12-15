@@ -240,6 +240,19 @@ def _new_paras(text: str) -> list[dict[str, Any]]:
     return [{"old": None, "numbered": bool(NUMBERED.match(p)), "text": NUMBERED.sub("", p)} for p in _numbered(text)]
 
 
+def _edit_article(art: _Article, scope: Any, old: str, new: str) -> None:
+    if scope == "title":
+        art.title = "(" + _replace_text(art.title.strip("()"), old, new, "title") + ")"
+        return
+    i = scope
+    if i is None:
+        if len(art.paras) != 1:
+            raise Unparsed(f"no paragraph named for »{one_line(old)}«")
+        i = 0
+    where = f"{_nth(art.paras[i]['old'])} paragraph" if art.paras[i]["old"] else "article"
+    art.paras[i]["text"] = _replace_text(art.paras[i]["text"], old, new, where)
+
+
 def apply_amendment(body: str, law: dict[str, Any]) -> dict[str, Any]:
     """{law article: (before, after)} for one amending article; before/after are (title, paragraphs) or None.
     `law` is law_articles() of the consolidated text. Raises Unparsed on a phrasing it doesn't read, or on a change
@@ -302,25 +315,13 @@ def apply_amendment(body: str, law: dict[str, Any]) -> dict[str, Any]:
             scope, s = "title", s[m.end():]
         s = re.sub(r"^se ", "", s)
 
-        def edit(old: str, new: str, art: _Article = art, scope: Any = scope) -> None:
-            if scope == "title":
-                art.title = "(" + _replace_text(art.title.strip("()"), old, new, "title") + ")"
-                return
-            i = scope
-            if i is None:
-                if len(art.paras) != 1:
-                    raise Unparsed(f"no paragraph named for »{one_line(old)}«")
-                i = 0
-            where = f"{_nth(art.paras[i]['old'])} paragraph" if art.paras[i]["old"] else "article"
-            art.paras[i]["text"] = _replace_text(art.paras[i]["text"], old, new, where)
-
         m = re.match(rf"^(?:črta(?:ta|jo)? {QUOTED_NOUN} ⟦(\d+)⟧|{QUOTED_NOUN} ⟦(\d+)⟧ (?:se )?črta(?:ta|jo)?)$", s, re.I)
         if m:
-            edit(quote(m[1] or m[2]), "")
+            _edit_article(art, scope, quote(m[1] or m[2]), "")
             continue
         m = re.match(rf"^{QUOTED_NOUN} ⟦(\d+)⟧ (?:se )?nadomesti(?:ta|jo)? (?:z|s) {QUOTED_NOUN_WITH} ⟦(\d+)⟧$", s, re.I)
         if m:
-            edit(quote(m[1]), quote(m[2]))
+            _edit_article(art, scope, quote(m[1]), quote(m[2]))
             continue
         if scope is not None:
             raise Unparsed(f"phrasing not handled: {s[:100]}")

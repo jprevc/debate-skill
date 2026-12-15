@@ -805,15 +805,16 @@ def _run_data_script(script: Path | str) -> tuple[Meta, str]:
     return out, last
 
 
+def _data_cell(value: Any) -> str:  # Any: a cell of a data script's JSON row
+    if value is None or (isinstance(value, float) and value != value):
+        return ""
+    return format(value, "g") if isinstance(value, float) and value.is_integer() and abs(value) < 1e15 else str(value)
+
+
 def _data_rows(rows: Sequence[Mapping[str, Any]]) -> list[str]:
     """Records -> header line + one self-describing paragraph per row, as pxweb fetch writes them."""
     head = list(dict.fromkeys(k for row in rows for k in row))
-
-    def fmt(v: Any) -> str:  # Any: a cell of a data script's JSON row
-        if v is None or (isinstance(v, float) and v != v):
-            return ""
-        return format(v, "g") if isinstance(v, float) and v.is_integer() and abs(v) < 1e15 else str(v)
-    return [" | ".join(head)] + [" | ".join(f"{k}: {fmt(row.get(k))}" for k in head) for row in rows]
+    return [" | ".join(head)] + [" | ".join(f"{k}: {_data_cell(row.get(k))}" for k in head) for row in rows]
 
 
 def cmd_data(a: argparse.Namespace) -> None:
@@ -1035,6 +1036,30 @@ CALC_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul
             ast.Pow: operator.pow}
 
 
+def _calc_eval(node: ast.AST, expr: str, operands: Sequence[tuple[str, str]], constants: list[str]) -> decimal.Decimal:
+    """The value of a calc formula's syntax tree; collects each constant's text into constants, or ValueError."""
+    if isinstance(node, ast.BinOp) and type(node.op) in CALC_OPS:
+        left, right = _calc_eval(node.left, expr, operands, constants), _calc_eval(node.right, expr, operands, constants)
+        if isinstance(node.op, ast.Pow) and abs(right) > 100:
+            raise ValueError("exponent above 100")
+        try:
+            return CALC_OPS[type(node.op)](left, right)
+        except (ZeroDivisionError, decimal.InvalidOperation):
+            raise ValueError("division by zero") from None
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        v = _calc_eval(node.operand, expr, operands, constants)
+        return -v if isinstance(node.op, ast.USub) else v
+    if isinstance(node, ast.Name) and re.fullmatch(r"_v\d+", node.id):
+        return decimal.Decimal(operands[int(node.id[2:])][1])
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        text = ast.get_source_segment(expr, node)
+        assert text is not None  # a parsed node has a position
+        constants.append(text)
+        return decimal.Decimal(text)
+    raise ValueError(f"only numbers, Evidence operands (E-PRO-003:1234.5), + - * / ** and brackets are allowed, "
+                     f"not {ast.get_source_segment(expr, node) or type(node).__name__}")
+
+
 def _calc_result(formula: str) -> tuple[decimal.Decimal, list[tuple[str, str]], list[str], str]:
     """(result, [(id, value text)], [constant text], shown formula) of a calc formula, or ValueError.
 
@@ -1051,30 +1076,9 @@ def _calc_result(formula: str) -> tuple[decimal.Decimal, list[tuple[str, str]], 
         raise ValueError(f"not a formula: {e.msg}") from None
     constants: list[str] = []
 
-    def ev(node: ast.AST) -> decimal.Decimal:
-        if isinstance(node, ast.BinOp) and type(node.op) in CALC_OPS:
-            left, right = ev(node.left), ev(node.right)
-            if isinstance(node.op, ast.Pow) and abs(right) > 100:
-                raise ValueError("exponent above 100")
-            try:
-                return CALC_OPS[type(node.op)](left, right)
-            except (ZeroDivisionError, decimal.InvalidOperation):
-                raise ValueError("division by zero") from None
-        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
-            v = ev(node.operand)
-            return -v if isinstance(node.op, ast.USub) else v
-        if isinstance(node, ast.Name) and re.fullmatch(r"_v\d+", node.id):
-            return decimal.Decimal(operands[int(node.id[2:])][1])
-        if isinstance(node, ast.Constant) and type(node.value) in (int, float):
-            text = ast.get_source_segment(expr, node)
-            assert text is not None  # a parsed node has a position
-            constants.append(text)
-            return decimal.Decimal(text)
-        raise ValueError(f"only numbers, Evidence operands (E-PRO-003:1234.5), + - * / ** and brackets are allowed, "
-                         f"not {ast.get_source_segment(expr, node) or type(node).__name__}")
     with decimal.localcontext() as ctx:
         ctx.prec = 28
-        result = ev(tree.body)
+        result = _calc_eval(tree.body, expr, operands, constants)
     if not operands:
         raise ValueError("the formula uses no Evidence: write each input as <Evidence ID>:<number>")
     shown = re.sub(r"_v(\d+)", lambda m: operands[int(m[1])][1], expr)
@@ -1103,13 +1107,33 @@ def _calc_at(specs: Iterable[str]) -> dict[tuple[str, str], list[str]]:
     return out
 
 
+def _calc_passages(text: str, value: decimal.Decimal, phrase: str | None = None) -> list[str]:
+    """The passages of an Evidence file's text where the value stands, nearest to the phrase first (only those
+    within AT_WINDOW)."""
+    import numcheck
+    hits = []
+    words = re.compile(r"\s+".join(map(re.escape, phrase.split())), re.I) if phrase else None
+    for name in ("Quote", "Context"):
+        body = numcheck.read_blockquote_section(text, name)
+        spots = [(m.start(), m.end()) for m in words.finditer(body)] if words else []
+        for n in numcheck.find_numbers(body, quantities_only=False):
+            if not any(abs(pv) == value or abs(pv) * n.scale == value for pv, _ in n.values):
+                continue
+            # 0 when the phrase contains the number, else how far the number stands from the phrase
+            dist = min((0 if a <= n.start < b else min(abs(a - n.start), abs(b - n.start)) for a, b in spots),
+                       default=None) if words else 0
+            if dist is None or dist > AT_WINDOW + len(phrase or ""):
+                continue
+            hits.append((dist, f"{name}: …{body[max(0, n.start - 70):n.start + len(n.text) + 50].strip()}…"))
+    return [h for _, h in sorted(hits, key=lambda h: h[0])]
+
+
 def _calc_inputs(folder: Path, operands: Sequence[tuple[str, str]],
                  *, at: Mapping[tuple[str, str], list[str]] | None = None,
                  strict: bool = False) -> tuple[list[tuple[str, str, str]], list[str]]:
     """For each distinct operand, the passage of that Evidence's Quote or Context where its value stands, or a
     problem. at maps (id, value) to words that stand next to the number, to pick its passage. With strict (when
     a calc is written), a value that stands in more than one passage needs those words."""
-    import numcheck
     at = at or {}
     found: list[tuple[str, str, str]] = []
     problems: list[str] = []
@@ -1123,33 +1147,16 @@ def _calc_inputs(folder: Path, operands: Sequence[tuple[str, str]],
             problems.append(f"{eid} failed the Audit")
         v = decimal.Decimal(val)
 
-        def passages(phrase: str | None = None) -> list[str]:
-            """The passages where the value stands, nearest to the phrase first (only those within AT_WINDOW)."""
-            hits = []
-            words = re.compile(r"\s+".join(map(re.escape, phrase.split())), re.I) if phrase else None
-            for name in ("Quote", "Context"):
-                body = numcheck.read_blockquote_section(text, name)  # noqa: B023 - passages() is only called within this loop iteration
-                spots = [(m.start(), m.end()) for m in words.finditer(body)] if words else []
-                for n in numcheck.find_numbers(body, quantities_only=False):
-                    if not any(abs(pv) == v or abs(pv) * n.scale == v for pv, _ in n.values):  # noqa: B023 - same: called within this iteration
-                        continue
-                    # 0 when the phrase contains the number, else how far the number stands from the phrase
-                    dist = min((0 if a <= n.start < b else min(abs(a - n.start), abs(b - n.start)) for a, b in spots),
-                               default=None) if words else 0
-                    if dist is None or dist > AT_WINDOW + len(phrase or ""):
-                        continue
-                    hits.append((dist, f"{name}: …{body[max(0, n.start - 70):n.start + len(n.text) + 50].strip()}…"))
-            return [h for _, h in sorted(hits, key=lambda h: h[0])]
         phrases = at.get((eid, val))
         if phrases:
             for phrase in phrases:
-                hits = passages(phrase)
+                hits = _calc_passages(text, v, phrase)
                 if hits:
                     found.append((eid, val, hits[0]))
                 else:
                     problems.append(f"{val} is not in the Quote or Context of {eid} near {phrase!r}")
             continue
-        hits = passages()
+        hits = _calc_passages(text, v)
         if not hits:
             problems.append(f"{val} is not in the Quote or Context of {eid}")
         elif strict and len(hits) > 1:

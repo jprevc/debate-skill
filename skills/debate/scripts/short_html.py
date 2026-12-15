@@ -205,14 +205,16 @@ def report_dims(report: str) -> dict[str, dict[str, list[str]]]:
     return out
 
 
+def _mirror_shape(md: str) -> tuple[list[str], list[list[str]]]:
+    secs, _ = sections(strip_comments(md))
+    cards = re.findall(r"^### .+?\n(.*?)(?=^### |\Z)", secs.get("dimensions", ("", ""))[1], re.S | re.M)
+    return list(secs), [sorted(set(re.findall(rf"\[({R.EID})\]", c))) for c in cards]
+
+
 def check_mirror(original: str, translated: str, name: str) -> None:
     """A translated short report has the original's sections, and per card the same Evidence, in the same order."""
-    def shape(md: str) -> tuple[list[str], list[list[str]]]:
-        secs, _ = sections(strip_comments(md))
-        cards = re.findall(r"^### .+?\n(.*?)(?=^### |\Z)", secs.get("dimensions", ("", ""))[1], re.S | re.M)
-        return list(secs), [sorted(set(re.findall(rf"\[({R.EID})\]", c))) for c in cards]
     saved = problems[:]
-    (ks, a), (kt, b) = shape(original), shape(translated)
+    (ks, a), (kt, b) = _mirror_shape(original), _mirror_shape(translated)
     del problems[:]
     problems.extend(saved)
     if ks != kt:
@@ -365,6 +367,19 @@ def scale_max(cards: Iterable[Mapping[str, str]]) -> float:
 
 # ---------- the page ----------
 
+def _use_figure(fid: str, where: str, *, figs: Mapping[Any, dict[str, Any]], shown: dict[str, dict[str, Any]],
+                fig_name: str, ev: Any) -> tuple[Figure, dict[str, Any]] | tuple[None, None]:
+    f = figs.get(fid)
+    if not f:
+        problems.append(f"SHORT {where}: figure '{fid}' is not in {fig_name}")
+        return None, None
+    if fid not in shown:
+        if not R.check_figure(f, ev):
+            return None, None
+        shown[fid] = fig_spec(f)
+    return f, shown[fid]
+
+
 def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path, int, int] | None:
     """Write outputs/report-short[-<lang>].html; return (path, figures shown, Evidence embedded) or None."""
     global S
@@ -400,17 +415,6 @@ def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path
         except json.JSONDecodeError as e:
             problems.append(f"FIGURE {fp.name}: invalid JSON — {e}")
     shown: dict[str, dict[str, Any]] = {}
-
-    def use_fig(fid: str, where: str) -> tuple[Figure, dict[str, Any]] | tuple[None, None]:
-        f = figs.get(fid)
-        if not f:
-            problems.append(f"SHORT {where}: figure '{fid}' is not in {fp.name}")
-            return None, None
-        if fid not in shown:
-            if not R.check_figure(f, ev):
-                return None, None
-            shown[fid] = fig_spec(f)
-        return f, shown[fid]
 
     title_m = re.search(r"^# (.+)$", md, re.M)
     title = title_m.group(1).strip() if title_m else "Short report"
@@ -448,7 +452,7 @@ def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path
         deep_dims = []
         for m in re.finditer(r"^### (.+?)\n(.*?)(?=^### |\Z)", body, re.S | re.M):
             fid, fl = m.group(1).strip(), fields(m.group(2))
-            f, spec = use_fig(fid, head)
+            f, spec = _use_figure(fid, head, figs=figs, shown=shown, fig_name=fp.name, ev=ev)
             if fl.get("Dimension"):
                 deep_dims.append(fl["Dimension"])
             if not f:
@@ -550,7 +554,7 @@ def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path
                 h += f'<div class="group-h"><h3>{inline(group)}</h3></div>'
             spec, fig = None, ""
             if c.get("Figure"):
-                f, spec = use_fig(c["Figure"], f"card '{d}'")
+                f, spec = _use_figure(c["Figure"], f"card '{d}'", figs=figs, shown=shown, fig_name=fp.name, ev=ev)
                 if f:
                     fig = figure_block(f, spec)
             pins = pinned_sides(spec)

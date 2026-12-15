@@ -1013,6 +1013,32 @@ def link_ids(md: str) -> str:
     return re.sub(rf"(?<![\[/\w-])({EID})(?![\]\w-])", lambda m: f"[{m.group(1)}]({EVDIR}/{m.group(1)}.md)", md)
 
 
+def _dimension_heading(m: re.Match[str], *, span: tuple[int, int], sec_no: str, dims: list[tuple[str, str, str]],
+                       figures_by_dim: dict[str, list[str]]) -> str:
+    """An h3 of the body (m) with the figures of its Dimension after it; in section 2 (span) it opens a numbered card
+    and is recorded in dims."""
+    name = html.unescape(m.group(1))
+    anchor = "dim-" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    lead = m.group(2) or ""
+    figs = "".join(figures_by_dim.pop(name, []))
+    if not span[0] <= m.start() < span[1]:
+        return f'<h3 id="{anchor}">{m.group(1)}</h3>' + lead + figs
+    # a Dimension: numbered from its section, and opening a card that runs to the next Dimension
+    num = f"{sec_no}.{len(dims) + 1}"
+    dims.append((anchor, num, m.group(1)))
+    lead = lead.replace("<p>", '<p class="lede">', 1)
+    return f'<section class="dim" id="{anchor}"><h3><span class="dnum">{num}</span> {m.group(1)}</h3>' + lead + figs
+
+
+def _dimension_cards(m: re.Match[str], nav: str) -> str:
+    """Section 2 with the jump list (nav) under its heading; each card closed where the next one opens, the last at the
+    section's end."""
+    intro, *cs = re.split(r'(?=<section class="dim")', m.group(3))
+    # inside a card, a block label opening its paragraph is a small label on its own line, so it drops the colon
+    cs = [re.sub(rf"<p><strong>({LABEL_RE})</strong>:\s*", r'<p><strong class="blabel">\1</strong>', c) for c in cs]
+    return m.group(1) + nav + intro + "".join(c + "</section>" for c in cs)
+
+
 def render_body(report_md: str, figures_by_dim: dict[str, list[str]]) -> str:
     md = re.sub(r"^# .*\n", "", report_md, count=1)  # title goes in the header
     # the preamble before section 1 (date and mode line, translation note, disclaimer) is left out:
@@ -1034,32 +1060,15 @@ def render_body(report_md: str, figures_by_dim: dict[str, list[str]]) -> str:
     sec2 = sec2_re.search(body)
     span, sec_no = (sec2.span(), sec2.group(2)) if sec2 else ((0, 0), "")
     dims: list[tuple[str, str, str]] = []  # (anchor, number, heading html) of section 2's Dimensions, in order
-
-    def h3(m: re.Match[str]) -> str:
-        name = html.unescape(m.group(1))
-        anchor = "dim-" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-        lead = m.group(2) or ""
-        figs = "".join(figures_by_dim.pop(name, []))
-        if not span[0] <= m.start() < span[1]:
-            return f'<h3 id="{anchor}">{m.group(1)}</h3>' + lead + figs
-        # a Dimension: numbered from its section, and opening a card that runs to the next Dimension
-        num = f"{sec_no}.{len(dims) + 1}"
-        dims.append((anchor, num, m.group(1)))
-        lead = lead.replace("<p>", '<p class="lede">', 1)
-        return f'<section class="dim" id="{anchor}"><h3><span class="dnum">{num}</span> {m.group(1)}</h3>' + lead + figs
-    body = re.sub(rf"<h3>(.+?)</h3>(\s*<p>(?!<strong>(?:{LABEL_RE})</strong>).*?</p>)?", h3, body, flags=re.S)
+    body = re.sub(rf"<h3>(.+?)</h3>(\s*<p>(?!<strong>(?:{LABEL_RE})</strong>).*?</p>)?",
+                  lambda m: _dimension_heading(m, span=span, sec_no=sec_no, dims=dims, figures_by_dim=figures_by_dim),
+                  body, flags=re.S)
     if dims:
         # a link in a heading would nest inside the jump link, so the jump list keeps only its text
         text: Callable[[str], str] = lambda h: re.sub(r"</?a\b[^>]*>", "", h)  # noqa: E731
         jump = "".join(f'<li><a href="#{a}"><span class="dnum">{n}</span> {text(h)}</a></li>' for a, n, h in dims)
         nav = f'<nav class="dimjump" aria-label="{esc(T("dim_jump"))}"><ol>{jump}</ol></nav>'
-
-        def cards(m: re.Match[str]) -> str:  # the jump list under the heading; each card closed where the next one opens, the last at the section's end
-            intro, *cs = re.split(r'(?=<section class="dim")', m.group(3))
-            # inside a card, a block label opening its paragraph is a small label on its own line, so it drops the colon
-            cs = [re.sub(rf"<p><strong>({LABEL_RE})</strong>:\s*", r'<p><strong class="blabel">\1</strong>', c) for c in cs]
-            return m.group(1) + nav + intro + "".join(c + "</section>" for c in cs)
-        body = sec2_re.sub(cards, body, count=1)
+        body = sec2_re.sub(lambda m: _dimension_cards(m, nav), body, count=1)
     body = re.sub(rf"<h2>((?:\d+\. )?{re.escape(T('method_word'))}\b)", r'<h2 id="methodology">\1', body, count=1)
     return body
 
