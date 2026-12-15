@@ -283,7 +283,7 @@ def load_evidence(folder):
             "kind": fm.get("kind", ""),
             # for the NUMBER check of figure values
             "numbers": numcheck.evidence_numbers(text),
-            "calc_result": numcheck.numbers(fm.get("result", ""), quantities_only=False),
+            "calc_result": numcheck.find_numbers(fm.get("result", ""), quantities_only=False),
         }
     return ev
 
