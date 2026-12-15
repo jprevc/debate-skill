@@ -227,7 +227,7 @@ class SnapshotOnQuote(Debate):
 class CompressedReply(Debate):
     """The Wayback Machine's id_ replies come gzip-encoded even unasked; some sites compress too."""
 
-    def urlopen(self, encoding: str | None) -> mock._patch[mock.MagicMock]:
+    def urlopen(self, encoding: str | None) -> "mock._patch[mock.MagicMock]":
         import gzip
         import zlib
         bodies = {
