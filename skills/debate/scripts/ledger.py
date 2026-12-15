@@ -82,7 +82,7 @@ def audit_result(text):
 
 def check_audits(evidence):
     problems = []
-    for eid, (fm, text) in evidence.items():
+    for eid, (_fm, text) in evidence.items():
         if not audit_field(text, "Quote found") and not audit_field(text, "Result"):
             continue
         for field, allowed in AUDIT_VALUES.items():
@@ -240,10 +240,10 @@ def check_mirror(original, path):
     if len(sections) != len(original):
         return [f"CONFRONTATION {path.name}: {len(sections)} sections, but confrontation.md has {len(original)}"]
     problems = []
-    for sec, orig in zip(sections, original):
+    for sec, orig in zip(sections, original, strict=False):
         if [shape(t) for t in sec["turns"]] == [shape(t) for t in orig["turns"]]:
             continue
-        bad = next((t for t, o in zip(sec["turns"], orig["turns"]) if shape(t) != shape(o)), None)
+        bad = next((t for t, o in zip(sec["turns"], orig["turns"], strict=False) if shape(t) != shape(o)), None)
         where = f"{bad['line']}: {sec['dim']}, {bad['label']}" if bad else f"{sec['line']}: {sec['dim']}"
         problems.append(f"CONFRONTATION {path.name}:{where}: does not mirror '{orig['dim']}' in confrontation.md "
                         "(turns, IDs and Evidence must be the same)")
@@ -342,7 +342,7 @@ def main():
         for eid in ID_RE.findall(f.read_text(encoding="utf-8")):
             cited_by.setdefault(eid, set()).add(name)
 
-    for eid, (fm, text) in evidence.items():  # a calc cites the Evidence it computes from
+    for eid, (fm, _text) in evidence.items():  # a calc cites the Evidence it computes from
         if fm.get("kind") == "calc":
             for i in ID_RE.findall(fm.get("inputs", "")):
                 cited_by.setdefault(i, set()).add(eid)

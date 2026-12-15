@@ -83,7 +83,7 @@ def test_section_2_opens_with_a_jump_list_linking_every_dimension_card():
     links = re.findall(r'<a href="#([^"]+)"><span class="dnum">([\d.]+)</span> ([^<]+)</a>', jump.group(1))
     assert links == [("dim-tax-bands", "2.1", "Tax bands"), ("dim-vat-on-energy", "2.2", "VAT on energy")]
     card_ids = re.findall(r'<section class="dim" id="([^"]+)">', sec)
-    assert [l[0] for l in links] == card_ids
+    assert [link[0] for link in links] == card_ids
 
 
 def test_a_link_in_a_dimension_heading_is_not_nested_inside_its_jump_link():
@@ -111,7 +111,7 @@ def test_a_report_without_section_2_dimensions_has_no_jump_list_or_cards():
 ])
 def test_block_labels_in_section_2_are_marked_as_block_labels_without_their_colon(written, shown):
     report = REPORT
-    for old, new in zip(("Settled", "Open questions", "Depends on your values"), written):
+    for old, new in zip(("Settled", "Open questions", "Depends on your values"), written, strict=False):
         report = report.replace(f"**{old}**:\n", f"**{new}**:\n")
     sec = section2(report_html.render_body(report, {}))
     assert re.findall(r'<strong class="blabel">([^<]+)</strong>', sec) == [*shown, "Settled"]

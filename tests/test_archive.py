@@ -173,7 +173,7 @@ class FetchArchive(Debate):
 
     def test_no_snapshot_fails_the_fetch(self):
         with self.assertRaises(SystemExit):
-            out = self.fetch(FakeWeb(site_up=False, archived=None), archive=True)
+            self.fetch(FakeWeb(site_up=False, archived=None), archive=True)
         self.assertEqual(list((self.folder / "evidence").rglob("*.txt")), [])
 
 
