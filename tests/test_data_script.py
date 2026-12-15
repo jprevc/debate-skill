@@ -19,21 +19,21 @@ BODY = ('import json\n'
         'print(json.dumps({"title": "Unemployment", "url": "https://example.org/une", "rows": rows}))\n')
 
 
-def run(*args):
+def run(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, str(SCRIPTS / "evidence.py"), *args], capture_output=True, text=True)
 
 
 class DataScript(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.folder = Path(self.tmp.name) / "agent"
         (self.folder / "evidence").mkdir(parents=True)
         self.script = Path(self.tmp.name) / "une-si.py"
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def test_rows_are_cached_one_per_line_and_quoted_and_verified(self):
+    def test_rows_are_cached_one_per_line_and_quoted_and_verified(self) -> None:
         self.script.write_text(HEAD.format(deps="") + BODY, encoding="utf-8")
         r = run("data", str(self.folder), str(self.script))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -48,25 +48,25 @@ class DataScript(unittest.TestCase):
         r = run("verify", str(self.folder), "--live")
         self.assertIn("| E-PRO-001 | exact | exact | re-ran script |", r.stdout)
 
-    def test_a_loose_pin_is_refused(self):
+    def test_a_loose_pin_is_refused(self) -> None:
         self.script.write_text(HEAD.format(deps='"sistat>=0.2"') + BODY, encoding="utf-8")
         r = run("data", str(self.folder), str(self.script))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("pin every dependency", r.stdout + r.stderr)
 
-    def test_output_without_a_url_is_refused(self):
+    def test_output_without_a_url_is_refused(self) -> None:
         self.script.write_text(HEAD.format(deps="") + BODY.replace('"url": "https://example.org/une", ', ""),
                                encoding="utf-8")
         r = run("data", str(self.folder), str(self.script))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("'url'", r.stdout)
 
-    def test_dependencies_are_read_from_the_script_block(self):
+    def test_dependencies_are_read_from_the_script_block(self) -> None:
         self.assertEqual(evidence._script_deps(HEAD.format(deps='"sistat==0.2.0", "pandas==2.3.3"')),
                          ["sistat==0.2.0", "pandas==2.3.3"])
         self.assertIsNone(evidence._script_deps("import json\n"))
 
-    def test_missing_values_are_empty_and_columns_unioned(self):
+    def test_missing_values_are_empty_and_columns_unioned(self) -> None:
         self.assertEqual(evidence._data_rows([{"a": 1.0, "b": float("nan")}, {"a": 2.5, "c": None}]),
                          ["a | b | c", "a: 1 | b:  | c: ", "a: 2.5 | b:  | c: "])
 

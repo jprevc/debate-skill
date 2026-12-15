@@ -12,12 +12,12 @@ from pathlib import Path
 LEDGER = Path(__file__).resolve().parents[1] / "skills" / "debate" / "scripts" / "ledger.py"
 
 
-def run(*args, cwd=None):
+def run(*args: str, cwd: str | Path | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, str(LEDGER), *args], capture_output=True, text=True, cwd=cwd)
 
 
 class Cli(unittest.TestCase):
-    def test_help_prints_usage_and_writes_nothing(self):
+    def test_help_prints_usage_and_writes_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             for arg in ("--help", "-h"):
                 r = run(arg, cwd=tmp)
@@ -25,12 +25,12 @@ class Cli(unittest.TestCase):
                 self.assertIn("Usage: python3 ledger.py <debate-folder>", r.stdout)
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
-    def test_no_argument_prints_usage(self):
+    def test_no_argument_prints_usage(self) -> None:
         r = run()
         self.assertEqual(r.returncode, 2)
         self.assertIn("Usage:", r.stderr)
 
-    def test_a_folder_without_evidence_is_refused(self):
+    def test_a_folder_without_evidence_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             r = run(tmp)
             self.assertEqual(r.returncode, 2)

@@ -8,53 +8,54 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "debate" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import numcheck  # noqa: E402
 
 
-def evidence(eid, quote, context="", result="passed"):
+def evidence(eid: str, quote: str, context: str = "", result: str = "passed") -> str:
     audit = f"\n## Audit\n\n- Result: {result}\n- Quote found: yes\n- Supports: yes\n- Cherry-picked: no\n- Source Tier: A\n"
     ctx = f"## Context\n\nBefore:\n\n> {context}\n\n" if context else ""
     return f"---\nid: {eid}\nadded_by: {eid.split('-')[1]}\ntitle: T\npublisher: P\nurl: https://example.org/x\n---\n\n## Quote\n\n> {quote}\n\n{ctx}{audit}"
 
 
-def found(sentence, quote):
+def found(sentence: str, quote: str) -> bool:
     return numcheck.matches(numcheck.numbers(sentence)[0], numcheck.numbers(quote, quantities_only=False))
 
 
 class Matching(unittest.TestCase):
-    def test_scale_words_and_conventions_are_read_across_languages(self):
+    def test_scale_words_and_conventions_are_read_across_languages(self) -> None:
         self.assertTrue(found("EUR 1.2 billion", "SKUPAJ 1.195 mio EUR"))
         self.assertTrue(found("EUR 79 million", "79"))  # a table headed "mio EUR"
         self.assertTrue(found("36.83%", "znaša 36,83 %"))
         self.assertTrue(found("EUR 70,000", "do 70.000 eurov"))
         self.assertTrue(found("a loss of EUR 53 million", "−53"))
 
-    def test_rounding_is_to_the_prose_precision_only(self):
+    def test_rounding_is_to_the_prose_precision_only(self) -> None:
         self.assertTrue(found("about EUR 80 million", "79,6 mio"))
         self.assertTrue(found("8,167", "= 8167.04"))
         self.assertFalse(found("EUR 80 million", "75 mio"))
         self.assertTrue(found("0.13%", "0.125"))  # half rounds up, as writers round
         self.assertFalse(found("0.13%", "0.124"))
 
-    def test_references_are_not_quantities(self):
+    def test_references_are_not_quantities(self) -> None:
         text = ("Under Art. 25 ZRLI, in U-I-79/25 (decided 6:3) on 1 March 2026, for 2024-25, 25. in 26. člen, "
                 "see E-PRO-A-012 and para. 37 of Table 1.1")
         self.assertEqual(numcheck.numbers(text), [])
 
 
 class Prose(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.ev = Path(self.tmp.name)
         (self.ev / "E-CON-001.md").write_text(evidence("E-CON-001", "Strošek: 79,6 mio EUR.", "Lani 12 %."), encoding="utf-8")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def test_each_sentence_is_checked_against_the_evidence_it_cites(self):
+    def test_each_sentence_is_checked_against_the_evidence_it_cites(self) -> None:
         text = ("It costs EUR 80 million ([E-CON-001](../agent/evidence/E-CON-001.md)). Last year 12%, now 14% "
                 "([E-CON-001](../agent/evidence/E-CON-001.md)).\n\nNobody says 99 here.\n"
                 "| A 14% row | [E-CON-001](../agent/evidence/E-CON-001.md) |")
@@ -63,7 +64,7 @@ class Prose(unittest.TestCase):
 
 
 class Calc(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.folder = Path(self.tmp.name)
         ev = self.folder / "evidence"
@@ -72,17 +73,17 @@ class Calc(unittest.TestCase):
         (ev / "E-PRO-004.md").write_text(evidence("E-PRO-004", "Stopnja za leto 2025 znaša 36,83 %."), encoding="utf-8")
         (ev / "E-PRO-005.md").write_text(evidence("E-PRO-005", "Znaša 99.", result="failed"), encoding="utf-8")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def run_ev(self, *args):
+    def run_ev(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(SCRIPTS / "evidence.py"), *args], capture_output=True, text=True)
 
-    def calc(self, formula, eid="E-PRO-006"):
+    def calc(self, formula: str, eid: str = "E-PRO-006") -> subprocess.CompletedProcess[str]:
         return self.run_ev("calc", str(self.folder), formula, "--id", eid, "--added-by", "PRO", "--stage", "rebuttal",
                            "--title", "Gross wage at the cap", "--method", "Net base over one minus the rate.")
 
-    def test_a_calc_is_written_recomputed_and_counted_as_citing(self):
+    def test_a_calc_is_written_recomputed_and_counted_as_citing(self) -> None:
         r = self.calc("E-CON-001:5159.12 / (1 - E-PRO-004:36.83 / 100)")
         self.assertEqual(r.returncode, 0, r.stderr)
         text = (self.folder / "evidence" / "E-PRO-006.md").read_text(encoding="utf-8")
@@ -102,7 +103,7 @@ class Calc(unittest.TestCase):
         self.assertNotIn("UNCITED", out)
         self.assertIn("| E-PRO-006 |", (self.folder / "ledger.md").read_text(encoding="utf-8").replace("[E-PRO-006](evidence/E-PRO-006.md)", "E-PRO-006"))
 
-    def test_a_number_in_several_passages_needs_words_that_pick_one(self):
+    def test_a_number_in_several_passages_needs_words_that_pick_one(self) -> None:
         (self.folder / "evidence" / "E-CON-002.md").write_text(evidence(
             "E-CON-002", "Za kapico 3 milijone € manj. Za mikro osnovo 4,5 milijona €. Za dvojno plačilo 3 milijone € manj."),
             encoding="utf-8")
@@ -122,7 +123,7 @@ class Calc(unittest.TestCase):
                         "--title", "T", "--method", "M", "--at", "E-CON-002:3=nowhere near")
         self.assertIn("3 is not in the Quote or Context of E-CON-002 near 'nowhere near'", r.stderr)
 
-    def test_inputs_must_stand_in_their_evidence(self):
+    def test_inputs_must_stand_in_their_evidence(self) -> None:
         self.assertIn("36.8 is not in the Quote or Context of E-PRO-004", self.calc("E-PRO-004:36.8 * 2").stderr)
         self.assertIn("E-PRO-009 does not exist", self.calc("E-PRO-009:1 + 1").stderr)
         self.assertIn("E-PRO-005 failed the Audit", self.calc("E-PRO-005:99 * 2").stderr)
@@ -134,7 +135,7 @@ class Calc(unittest.TestCase):
 class Figures(unittest.TestCase):
     """report_html.py checks each figure value against the Evidence it cites."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.ev = self.root / "agent" / "evidence"
@@ -144,21 +145,21 @@ class Figures(unittest.TestCase):
         (self.root / "outputs" / "report.md").write_text("# Debate Report: The act\n\n## 1. Motion\n\nText.\n", encoding="utf-8")
         (self.ev / "E-CON-001.md").write_text(evidence("E-CON-001", "Strošek: 79,6 mio EUR, lani 183 mio EUR."), encoding="utf-8")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def build(self, *figures):
+    def build(self, *figures: dict[str, Any]) -> list[str]:  # Any: figures are JSON-shaped dicts, as written to figures.json
         (self.root / "agent" / "figures.json").write_text(json.dumps({"figures": list(figures)}), encoding="utf-8")
         r = subprocess.run([sys.executable, str(SCRIPTS / "report_html.py"), str(self.root)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         return [ln for ln in r.stdout.splitlines() if ln.startswith("FIGURE")]
 
-    def test_a_bar_value_must_be_in_its_evidence(self):
+    def test_a_bar_value_must_be_in_its_evidence(self) -> None:
         bar = {"id": "cost", "type": "bar", "title": "Cost", "unit": "EUR million", "categories": ["Now", "Then", "Never"],
                "series": [{"name": "Cost", "values": [80.0, 138, 0], "evidence": ["E-CON-001", "E-CON-001", "E-CON-001"]}]}
         self.assertEqual(self.build(bar), ["FIGURE cost: 138 is in none of E-CON-001"])  # a zero is not checked
 
-    def test_line_points_are_checked_and_a_rate_may_be_a_share(self):
+    def test_line_points_are_checked_and_a_rate_may_be_a_share(self) -> None:
         (self.ev / "E-PRO-002.md").write_text(evidence("E-PRO-002", "Rate 36,83 %, share 0,25, base 17,9 tisoč EUR (Art. 64)."),
                                               encoding="utf-8")
         line = {"id": "rate", "type": "line", "title": "Rate", "unit": "share of the wage",
@@ -173,7 +174,7 @@ class Figures(unittest.TestCase):
                                                       "FIGURE pct: 3683 is in none of E-PRO-002",
                                                       "FIGURE base: 6400 is in none of E-PRO-002"])
 
-    def test_a_computed_value_passes_through_a_calc_named_in_the_note_and_is_flagged_otherwise(self):
+    def test_a_computed_value_passes_through_a_calc_named_in_the_note_and_is_flagged_otherwise(self) -> None:
         for eid, found in (("E-CON-002", "yes"), ("E-CON-003", "no")):
             (self.ev / f"{eid}.md").write_text(
                 f"---\nid: {eid}\nadded_by: CON\nkind: calc\ntitle: Sum\npublisher: evidence.py calc\n"
@@ -203,7 +204,7 @@ if __name__ == "__main__":
 
 
 class CaseFileNumbers(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.folder = Path(self.tmp.name)
         ev = self.folder / "evidence"
@@ -213,33 +214,33 @@ class CaseFileNumbers(unittest.TestCase):
         (ev / "E-PRO-003.md").write_text(evidence("E-PRO-003", "x", result="passed").replace("x", "Skupaj 100."), encoding="utf-8")
         self.case = self.folder / "1-opening-pro.md"
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def run_numbers(self, text):
+    def run_numbers(self, text: str) -> subprocess.CompletedProcess[str]:
         self.case.write_text(text, encoding="utf-8")
         return subprocess.run([sys.executable, str(SCRIPTS / "evidence.py"), "numbers", str(self.folder), str(self.case)],
                               capture_output=True, text=True)
 
-    def claim(self, body, ev=" · Evidence: E-PRO-001", typ="Factual"):
+    def claim(self, body: str, ev: str = " · Evidence: E-PRO-001", typ: str = "Factual") -> str:
         return f"## Claims\n\n**PRO-1** · Dimension: Cost · Type: {typ}{ev}\n{body}\n\n**PRO-2** · Dimension: Cost · Type: Value\nWe think 999 matters.\n"
 
-    def test_a_number_missing_from_the_header_evidence_is_reported_with_its_line(self):
+    def test_a_number_missing_from_the_header_evidence_is_reported_with_its_line(self) -> None:
         r = self.run_numbers(self.claim("Costs rose.\nIt is 80 euros."))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), "NUMBER 1-opening-pro.md:5: 80 is in none of E-PRO-001")
 
-    def test_a_number_in_the_header_evidence_or_a_body_citation_passes(self):
+    def test_a_number_in_the_header_evidence_or_a_body_citation_passes(self) -> None:
         self.assertEqual(self.run_numbers(self.claim("It is 75 euros.")).stdout, "")
         r = self.run_numbers(self.claim("It is 12 percent ([E-PRO-002](x)).", ev=""))
         self.assertEqual(r.stdout, "")
 
-    def test_a_response_is_checked_and_a_value_claim_is_skipped(self):
+    def test_a_response_is_checked_and_a_value_claim_is_skipped(self) -> None:
         r = self.run_numbers("**Re CON-4** · Rebut · Evidence: E-PRO-001\nIt is 80.\n")
         self.assertIn("NUMBER 1-opening-pro.md:2: 80 is in none of E-PRO-001", r.stdout)
         self.assertEqual(self.run_numbers("**PRO-2** · Dimension: Cost · Type: Value\nWe think 999.\n").stdout, "")
 
-    def test_a_calc_result_is_accepted(self):
+    def test_a_calc_result_is_accepted(self) -> None:
         calc = subprocess.run([sys.executable, str(SCRIPTS / "evidence.py"), "calc", str(self.folder), "E-PRO-001:75 + E-PRO-002:12",
                                "--id", "E-PRO-004", "--added-by", "PRO", "--stage", "opening", "--title", "T", "--method", "Sum."],
                               capture_output=True, text=True)
@@ -247,11 +248,11 @@ class CaseFileNumbers(unittest.TestCase):
         r = self.run_numbers(self.claim("It is 87 euros.", ev=" · Evidence: E-PRO-004"))
         self.assertEqual(r.stdout, "")
 
-    def test_precision_stays_exact(self):
+    def test_precision_stays_exact(self) -> None:
         out = self.run_numbers(self.claim("It is EUR 25,800 or 80."))
         self.assertIn("25,800, 80 are in none of E-PRO-001", out.stdout)
 
-    def test_a_missing_file_is_a_usage_error(self):
+    def test_a_missing_file_is_a_usage_error(self) -> None:
         r = subprocess.run([sys.executable, str(SCRIPTS / "evidence.py"), "numbers", str(self.folder), "nope.md"],
                            capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0)

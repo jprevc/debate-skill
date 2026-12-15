@@ -7,6 +7,7 @@
 Run: uv run --script tests/test_report_dimension_cards.py"""
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -15,8 +16,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills/debate/s
 import report_html  # noqa: E402
 
 
+def group(match: re.Match[str] | None, n: int) -> str:
+    assert match is not None
+    return match.group(n)
+
+
 @pytest.fixture(autouse=True)
-def fresh_state():
+def fresh_state() -> Iterator[None]:
     report_html.problems.clear()
     report_html.UI = report_html.STRINGS["en"]
     yield
@@ -60,11 +66,11 @@ The act replaces the flat rate with three bands.
 """
 
 
-def section2(body):
-    return re.search(r"<h2>2\..*?(?=<h2>|\Z)", body, re.S).group(0)
+def section2(body: str) -> str:
+    return group(re.search(r"<h2>2\..*?(?=<h2>|\Z)", body, re.S), 0)
 
 
-def test_each_dimension_is_a_numbered_card_holding_its_heading_lead_figures_and_blocks():
+def test_each_dimension_is_a_numbered_card_holding_its_heading_lead_figures_and_blocks() -> None:
     fig = '<figure class="fig">CHART</figure>'
     body = report_html.render_body(REPORT, {"Tax bands": [fig]})
     cards = re.findall(r'<section class="dim" id="([^"]+)">(.*?)</section>', body, re.S)
@@ -76,7 +82,7 @@ def test_each_dimension_is_a_numbered_card_holding_its_heading_lead_figures_and_
     assert "Another fact" in second and "Another fact" not in first
 
 
-def test_section_2_opens_with_a_jump_list_linking_every_dimension_card():
+def test_section_2_opens_with_a_jump_list_linking_every_dimension_card() -> None:
     sec = section2(report_html.render_body(REPORT, {}))
     jump = re.search(r'<nav class="dimjump"[^>]*>(.*?)</nav>', sec, re.S)
     assert jump and sec.index("</h2>") < jump.start() < sec.index('<section class="dim"')
@@ -86,20 +92,20 @@ def test_section_2_opens_with_a_jump_list_linking_every_dimension_card():
     assert [link[0] for link in links] == card_ids
 
 
-def test_a_link_in_a_dimension_heading_is_not_nested_inside_its_jump_link():
+def test_a_link_in_a_dimension_heading_is_not_nested_inside_its_jump_link() -> None:
     report = REPORT.replace("### VAT on energy", "### VAT on energy ([E-PRIMARY-001](../agent/evidence/E-PRIMARY-001.md))")
-    jump = re.search(r'<nav class="dimjump".*?</nav>', report_html.render_body(report, {}), re.S).group(0)
+    jump = group(re.search(r'<nav class="dimjump".*?</nav>', report_html.render_body(report, {}), re.S), 0)
     assert jump.count("<a ") == jump.count("</a>") == 2
 
 
-def test_jump_list_label_is_translated():
+def test_jump_list_label_is_translated() -> None:
     report_html.UI = report_html.STRINGS["sl"]
     sec = section2(report_html.render_body(REPORT, {}))
-    label = re.search(r'<nav class="dimjump" aria-label="([^"]+)">', sec).group(1)
+    label = group(re.search(r'<nav class="dimjump" aria-label="([^"]+)">', sec), 1)
     assert label == report_html.STRINGS["sl"]["dim_jump"] != report_html.STRINGS["en"]["dim_jump"]
 
 
-def test_a_report_without_section_2_dimensions_has_no_jump_list_or_cards():
+def test_a_report_without_section_2_dimensions_has_no_jump_list_or_cards() -> None:
     body = report_html.render_body("## 1. Motion\n\nText.\n\n### A subheading\n\nMore.\n", {})
     assert "dimjump" not in body and '<section class="dim"' not in body
 
@@ -109,7 +115,7 @@ def test_a_report_without_section_2_dimensions_has_no_jump_list_or_cards():
     (("Ugotovljeno", "Odprta vprašanja", "Odvisno od vaših vrednot"), ("Settled", "Open questions", "Depends on your values")),
     (("Settled", "Factual Cruxes", "Value Cruxes"), ("Settled", "Open questions", "Depends on your values")),
 ])
-def test_block_labels_in_section_2_are_marked_as_block_labels_without_their_colon(written, shown):
+def test_block_labels_in_section_2_are_marked_as_block_labels_without_their_colon(written: tuple[str, str, str], shown: tuple[str, str, str]) -> None:
     report = REPORT
     for old, new in zip(("Settled", "Open questions", "Depends on your values"), written, strict=False):
         report = report.replace(f"**{old}**:\n", f"**{new}**:\n")
@@ -118,7 +124,7 @@ def test_block_labels_in_section_2_are_marked_as_block_labels_without_their_colo
     assert '</strong>:' not in sec.replace('<strong>Does it cost more?</strong>', '')
 
 
-def test_label_words_outside_section_2_stay_as_written():
+def test_label_words_outside_section_2_stay_as_written() -> None:
     body = report_html.render_body(REPORT, {})
     assert "<strong>Settled</strong>: a label word in section 1." in body
     assert "<strong>Settled</strong>: a label in section 3." in body

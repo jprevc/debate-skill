@@ -14,7 +14,12 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "debate" / "scripts"
 
 
-def evidence(eid, result="passed", quote=None):
+def group(match: re.Match[str] | None, n: int) -> str:
+    assert match is not None
+    return match.group(n)
+
+
+def evidence(eid: str, result: str = "passed", quote: str | None = None) -> str:
     return (f"---\nid: {eid}\nadded_by: {eid.split('-')[1]}\ntitle: Source of {eid}\npublisher: Office\n"
             f"url: https://example.org/{eid}\n---\n\n## Quote\n\n> {quote or f'Quote of {eid}.'}\n\n## Audit\n\n"
             f"- Result: {result}\n- Quote found: yes\n- Supports: yes\n- Cherry-picked: no\n- Source Tier: A\n")
@@ -166,7 +171,7 @@ FIGURES = {"figures": [{"id": "cost", "dimension": "Cost", "type": "bar", "title
 
 
 class ShortReport(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         agent, out = self.root / "agent", self.root / "outputs"
@@ -183,19 +188,19 @@ class ShortReport(unittest.TestCase):
         self.short = out / "report-short.md"
         self.short.write_text(SHORT, encoding="utf-8")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def build(self, *extra):
+    def build(self, *extra: str) -> str:
         r = subprocess.run([sys.executable, str(SCRIPTS / "report_html.py"), str(self.root), "--short", *extra],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
-    def page(self, name="report-short.html"):
+    def page(self, name: str = "report-short.html") -> str:
         return (self.root / "outputs" / name).read_text(encoding="utf-8")
 
-    def test_a_template_page_builds_without_problems(self):
+    def test_a_template_page_builds_without_problems(self) -> None:
         out = self.build()
         self.assertEqual(out.strip().splitlines(), ["report-short.html written: 1 figures, 2 Evidence embedded"])
         page = self.page()
@@ -204,29 +209,29 @@ class ShortReport(unittest.TestCase):
         self.assertIn('id="d-cost"', page)  # the Dimension attached to the figures section gets an anchor
         self.assertIn("≈&nbsp;EUR&nbsp;80&nbsp;m a year", page)
 
-    def test_the_detail_panel_repeats_the_report_word_for_word_and_links_to_it(self):
+    def test_the_detail_panel_repeats_the_report_word_for_word_and_links_to_it(self) -> None:
         self.build()
-        card = re.search(r'<article class="m" id="d-tax-bands">(.*?)</article>', self.page(), re.S).group(1)
+        card = group(re.search(r'<article class="m" id="d-tax-bands">(.*?)</article>', self.page(), re.S), 1)
         self.assertIn("Nobody pays more", card)
         self.assertIn("If you weigh simplicity over fairness", card)
         self.assertIn('<a href="report.html#dim-tax-bands">', card)
         self.assertIn('class="bub za"><span class="who">Pro · Opening</span>', card)
         self.assertNotIn("report.html#conf-", card)  # no confrontation.md, so no link to its tab
 
-    def test_open_questions_are_counted_by_status_and_decided_ones_are_named(self):
+    def test_open_questions_are_counted_by_status_and_decided_ones_are_named(self) -> None:
         self.build()
         page = self.page()
         self.assertIn("Status of the 3 open questions", page)
         self.assertIn('<a href="#d-tax-bands">Does anyone pay more?</a>', page)
         self.assertIn('<a href="#d-cost">Is the cost lasting?</a>', page)
 
-    def test_pins_and_figure_data_reach_the_page(self):
+    def test_pins_and_figure_data_reach_the_page(self) -> None:
         self.build()
-        fig = json.loads(re.search(r'id="figdata">(.*?)</script>', self.page(), re.S).group(1))
+        fig = json.loads(group(re.search(r'id="figdata">(.*?)</script>', self.page(), re.S), 1))
         self.assertEqual(fig["cost"]["pins"], [{"side": "CON", "n": "2", "at": "Fiscal Council"}])
         self.assertIn('<div class="note proti"><span class="pin" aria-hidden="true">2</span>', self.page())
 
-    def test_template_breaks_are_reported(self):
+    def test_template_breaks_are_reported(self) -> None:
         bad = (SHORT.replace("### Tax bands", "### Tax brackets")
                .replace("**Con**: The relief goes to one filer in five.", "")
                .replace("**Pro**: The tax rises smoothly with income.",
@@ -244,12 +249,12 @@ class ShortReport(unittest.TestCase):
         self.assertIn("SHORT: E-CON-002 failed the Audit", out)
         self.assertIn("SHORT figure 'cost': pin at 'Nowhere' is not one of its categories", out)
 
-    def test_unbalanced_sides_are_reported(self):
+    def test_unbalanced_sides_are_reported(self) -> None:
         self.short.write_text(SHORT.replace("**Pro**: The tax rises smoothly with income.",
                                             "**Pro**: " + "The tax rises smoothly with income for everyone. " * 4), encoding="utf-8")
         self.assertIn("BALANCE card 'Tax bands': Pro 32 words, Con 8 words", self.build())
 
-    def test_a_translation_must_mirror_the_original(self):
+    def test_a_translation_must_mirror_the_original(self) -> None:
         sl = (SHORT.replace("**Pro**:", "**Za**:").replace("**Con**:", "**Proti**:")
               .replace("- **Con · Opening**: The filers affected chose to exceed the limits.",
                        "- **Proti · Uvodni nastop**: Prizadeti so mejo presegli sami [E-CON-001](../agent/evidence/E-CON-001.md)."))

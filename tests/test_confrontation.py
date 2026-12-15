@@ -11,6 +11,7 @@ scripts as the orchestrator does. Run: uv run --script tests/test_confrontation.
 import subprocess
 import sys
 import textwrap
+from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
@@ -129,7 +130,7 @@ Fairness cuts the other way.
 """
 
 
-def evidence_file(eid, by, result):
+def evidence_file(eid: str, by: str, result: str) -> str:
     return textwrap.dedent(f"""\
         ---
         id: {eid}
@@ -157,7 +158,7 @@ def evidence_file(eid, by, result):
 class Debate:
     """A finished debate project folder in a temporary directory."""
 
-    def __init__(self, root):
+    def __init__(self, root: Path) -> None:
         self.root = root
         self.agent = self.root / "agent"
         self.outputs = self.root / "outputs"
@@ -170,87 +171,87 @@ class Debate:
             (self.agent / "evidence" / f"{eid}.md").write_text(evidence_file(eid, by, result), encoding="utf-8")
         (self.outputs / "report.md").write_text("# Should the act enter into force?\n\n## 1. Summary\n\nText.\n", encoding="utf-8")
 
-    def confrontation(self, text, lang=None):
+    def confrontation(self, text: str, lang: str | None = None) -> None:
         (self.outputs / f"confrontation{'-' + lang if lang else ''}.md").write_text(text, encoding="utf-8")
 
-    def ledger(self):
+    def ledger(self) -> list[str]:
         out = subprocess.run([sys.executable, str(SCRIPTS / "ledger.py"), str(self.root)], capture_output=True, text=True, check=True).stdout
         return [ln for ln in out.splitlines() if ln.startswith("CONFRONTATION")]
 
-    def html(self, lang=None):
+    def html(self, lang: str | None = None) -> str:
         args = ["uv", "run", "--quiet", "--script", str(SCRIPTS / "report_html.py"), str(self.root)] + (["--lang", lang] if lang else [])
         subprocess.run(args, capture_output=True, text=True, check=True)
         return (self.outputs / f"report{'-' + lang if lang else ''}.html").read_text(encoding="utf-8")
 
 
 @pytest.fixture
-def debate(tmp_path):
+def debate(tmp_path: Path) -> Debate:
     return Debate(tmp_path)
 
 
-def problems_for(debate, text):
+def problems_for(debate: Debate, text: str) -> list[str]:
     debate.confrontation(text)
     return debate.ledger()
 
 
-def has_problem(problems, *fragments):
+def has_problem(problems: Iterable[str], *fragments: str) -> bool:
     return any(all(f in p for f in fragments) for p in problems)
 
 
-def test_a_faithful_confrontation_has_no_problems(debate):
+def test_a_faithful_confrontation_has_no_problems(debate: Debate) -> None:
     assert problems_for(debate, GOOD) == []
 
 
-def test_a_turn_citing_the_other_sides_claim(debate):
+def test_a_turn_citing_the_other_sides_claim(debate: Debate) -> None:
     problems = problems_for(debate, GOOD.replace("(PRO-1, PRO-2;", "(PRO-1, PRO-2, CON-1;"))
     assert has_problem(problems, "Cost", "Pro Opening", "CON-1"), problems
 
 
-def test_a_claim_left_out_of_both_lists(debate):
+def test_a_claim_left_out_of_both_lists(debate: Debate) -> None:
     problems = problems_for(debate, GOOD.replace("(PRO-1, PRO-2;", "(PRO-1;"))
     assert has_problem(problems, "Pro Opening", "PRO-2", "Not shown"), problems
 
 
-def test_a_claim_under_not_shown_is_accounted_for(debate):
+def test_a_claim_under_not_shown_is_accounted_for(debate: Debate) -> None:
     text = GOOD.replace(" and pays for itself [E-PRO-002](../agent/evidence/E-PRO-002.md).", ".")
     assert problems_for(debate, text.replace("(PRO-1, PRO-2; Not shown:", "(PRO-1; Not shown: PRO-2,")) == []
 
 
-def test_a_missing_turn(debate):
+def test_a_missing_turn(debate: Debate) -> None:
     con_opening = "**Con · Opening**\nIt is expensive [E-CON-001](../agent/evidence/E-CON-001.md).\n(CON-1)\n\n"
     assert con_opening in GOOD
     problems = problems_for(debate, GOOD.replace(con_opening, ""))
     assert has_problem(problems, "Cost", "no Con Opening turn", "CON-1"), problems
 
 
-def test_evidence_that_failed_the_audit(debate):
+def test_evidence_that_failed_the_audit(debate: Debate) -> None:
     # CON-1 cites E-CON-002, but it failed the Audit
     problems = problems_for(debate, GOOD.replace("It is expensive [E-CON-001]", "It is expensive [E-CON-002](../agent/evidence/E-CON-002.md) [E-CON-001]"))
     assert has_problem(problems, "Con Opening", "E-CON-002", "failed"), problems
 
 
-def test_evidence_the_paraphrased_items_do_not_cite(debate):
+def test_evidence_the_paraphrased_items_do_not_cite(debate: Debate) -> None:
     # E-PRO-002 is cited by PRO-2, which the Pro Rebuttal turn does not paraphrase
     problems = problems_for(debate, GOOD.replace("double counts [E-PRO-001]", "double counts [E-PRO-002]"))
     assert has_problem(problems, "Pro Rebuttal", "E-PRO-002", "Re CON-1"), problems
 
 
-def test_evidence_that_does_not_exist(debate):
+def test_evidence_that_does_not_exist(debate: Debate) -> None:
     problems = problems_for(debate, GOOD.replace("double counts [E-PRO-001]", "double counts [E-PRO-009]"))
     assert has_problem(problems, "Pro Rebuttal", "E-PRO-009", "no Evidence file"), problems
 
 
-def test_a_turn_paraphrasing_more_than_three_items(debate):
+def test_a_turn_paraphrasing_more_than_three_items(debate: Debate) -> None:
     problems = problems_for(debate, GOOD.replace("(PRO-1, PRO-2; Not shown: PRO-4, PRO-5)", "(PRO-1, PRO-2, PRO-4, PRO-5)"))
     assert has_problem(problems, "Pro Opening", "at most 3"), problems
 
 
-def test_a_turn_without_its_id_line(debate):
+def test_a_turn_without_its_id_line(debate: Debate) -> None:
     problems = problems_for(debate, GOOD.replace("[E-CON-001](../agent/evidence/E-CON-001.md).\n(CON-1)\n", "[E-CON-001](../agent/evidence/E-CON-001.md).\n"))
     assert has_problem(problems, "Con Opening", "ID line"), problems
 
 
-def test_turns_out_of_record_order(debate):
+def test_turns_out_of_record_order(debate: Debate) -> None:
     con_opening = "**Con · Opening**\nIt is expensive [E-CON-001](../agent/evidence/E-CON-001.md).\n(CON-1)\n\n"
     pro_rebuttal = "**Pro · Rebuttal**\nCon's estimate double counts [E-PRO-001](../agent/evidence/E-PRO-001.md).\n(Re CON-1)\n\n"
     swapped = GOOD.replace(con_opening + pro_rebuttal, pro_rebuttal + con_opening)
@@ -258,13 +259,13 @@ def test_turns_out_of_record_order(debate):
     assert has_problem(problems_for(debate, swapped), "Cost", "Con Opening", "order"), swapped
 
 
-def test_a_section_that_is_not_a_dimension_and_a_dimension_without_a_section(debate):
+def test_a_section_that_is_not_a_dimension_and_a_dimension_without_a_section(debate: Debate) -> None:
     problems = problems_for(debate, GOOD.replace("## Legality", "## Lawfulness"))
     assert has_problem(problems, "Lawfulness", "not a Dimension in motion.md"), problems
     assert has_problem(problems, "Legality", "no section"), problems
 
 
-def test_a_claim_restated_at_a_later_stage_belongs_to_that_stages_turn(debate):
+def test_a_claim_restated_at_a_later_stage_belongs_to_that_stages_turn(debate: Debate) -> None:
     rebuttal = debate.agent / "2-rebuttal-pro.md"
     rebuttal.write_text(rebuttal.read_text(encoding="utf-8")
                         + "\n**PRO-1 (restated)** · Dimension: Cost · Type: Factual · Evidence: E-PRO-002\nStill cheap.\n", encoding="utf-8")
@@ -279,33 +280,34 @@ SLOVENIAN = (GOOD.replace("**Pro · ", "**Za · ").replace("**Con · ", "**Proti
              .replace("## Cost", "## Stroški").replace("## Legality", "## Zakonitost"))
 
 
-def test_a_translation_that_mirrors_the_original(debate):
+def test_a_translation_that_mirrors_the_original(debate: Debate) -> None:
     debate.confrontation(SLOVENIAN, lang="sl")
     assert problems_for(debate, GOOD) == []
 
 
-def test_a_translation_that_drifts_from_the_original(debate):
+def test_a_translation_that_drifts_from_the_original(debate: Debate) -> None:
     debate.confrontation(SLOVENIAN.replace("(Re CON-1)", "(Re CON-1, Re CON-9)"), lang="sl")
     problems = problems_for(debate, GOOD)
     assert has_problem(problems, "confrontation-sl.md", "Stroški", "Za · Odgovor", "does not mirror"), problems
 
 
-def test_a_translation_with_a_missing_section(debate):
+def test_a_translation_with_a_missing_section(debate: Debate) -> None:
     debate.confrontation(SLOVENIAN[:SLOVENIAN.index("## Zakonitost")], lang="sl")
     problems = problems_for(debate, GOOD)
     assert has_problem(problems, "confrontation-sl.md", "1 sections", "confrontation.md has 2"), problems
 
 
-def test_a_misspelled_turn_header(debate):
+def test_a_misspelled_turn_header(debate: Debate) -> None:
     problems = problems_for(debate, GOOD.replace("**Pro · Rebuttal**", "**Pro · Rebuttal:**"))
     assert has_problem(problems, "Pro · Rebuttal:", "not a turn header"), problems
 
 
-def test_an_older_flat_folder_keeps_the_checkers_file_beside_the_confrontation(tmp_path):
+def test_an_older_flat_folder_keeps_the_checkers_file_beside_the_confrontation(tmp_path: Path) -> None:
     flat = Debate(tmp_path)
     for f in list(flat.agent.iterdir()) + list(flat.outputs.iterdir()):
         f.rename(tmp_path / f.name)
-    flat.agent.rmdir(), flat.outputs.rmdir()
+    flat.agent.rmdir()
+    flat.outputs.rmdir()
     flat.outputs = tmp_path
     flat.confrontation(GOOD)
     (tmp_path / "confrontation-check.md").write_text("## Round 1\n\n- No issues.\n", encoding="utf-8")
@@ -314,7 +316,7 @@ def test_an_older_flat_folder_keeps_the_checkers_file_beside_the_confrontation(t
 
 # ---------- the Confrontation tab ----------
 
-def test_the_tab_shows_each_dimension_as_bubbles_pro_left_con_right(debate):
+def test_the_tab_shows_each_dimension_as_bubbles_pro_left_con_right(debate: Debate) -> None:
     debate.confrontation(GOOD)
     page = debate.html()
     assert '<a href="#confrontation">Confrontation</a>' in page
@@ -327,7 +329,7 @@ def test_the_tab_shows_each_dimension_as_bubbles_pro_left_con_right(debate):
     assert "Not shown: PRO-4, PRO-5" in panel
 
 
-def test_partial_evidence_carries_a_badge_with_the_auditors_result(debate):
+def test_partial_evidence_carries_a_badge_with_the_auditors_result(debate: Debate) -> None:
     debate.confrontation(GOOD)
     page = debate.html()
     panel = page[page.index('id="panel-confrontation"'):]
@@ -337,11 +339,11 @@ def test_partial_evidence_carries_a_badge_with_the_auditors_result(debate):
     assert 'class="flag"' not in panel[panel.index('data-ev="E-PRO-001"'):panel.index('data-ev="E-PRO-002"')]
 
 
-def test_no_tab_without_a_confrontation(debate):
+def test_no_tab_without_a_confrontation(debate: Debate) -> None:
     assert 'href="#confrontation"' not in debate.html()
 
 
-def test_the_translated_report_shows_the_translated_confrontation(debate):
+def test_the_translated_report_shows_the_translated_confrontation(debate: Debate) -> None:
     (debate.outputs / "report-sl.md").write_text("# Ali naj zakon začne veljati?\n\n## 1. Povzetek\n\nBesedilo.\n", encoding="utf-8")
     debate.confrontation(GOOD)
     debate.confrontation(SLOVENIAN, lang="sl")
