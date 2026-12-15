@@ -393,7 +393,7 @@ def unmet_requests(state_text: str) -> list[Request] | None:
     return sorted(out, key=lambda r: (REQ_STATUS.index(r["status"]), not r["priority"].lower().startswith("critical")))
 
 
-def read_motion(folder: Path, lang: str | None = None) -> tuple[str, dict[str, str], str]:
+def read_motion(folder: Path, *, lang: str | None = None) -> tuple[str, dict[str, str], str]:
     """The Motion line and the domain's Source Tier examples ("- A: …" lines)."""
     p = folder / f"motion-{lang}.md" if lang else None
     if not p or not p.exists():
@@ -433,7 +433,7 @@ def esc(s: object) -> str:
     return html.escape(str(s), quote=True)
 
 
-def nice_ticks(lo: float, hi: float, n: int = 5) -> list[float]:
+def nice_ticks(lo: float, hi: float, *, n: int = 5) -> list[float]:
     if hi <= lo:
         hi = lo + 1
     raw = (hi - lo) / n
@@ -536,7 +536,7 @@ def info_claims() -> str:
 
 
 def record_charts(ev: Mapping[str, Evidence], claims: Mapping[str, Claim], concessions: Mapping[str, int], cruxes: Sequence[Crux],
-                  domain_tiers: Mapping[str, str], reqs: Sequence[Request] | None = None) -> str:
+                  domain_tiers: Mapping[str, str], *, reqs: Sequence[Request] | None = None) -> str:
     """The glance tab's charts; reqs is the list of unmet Evidence Requests, or None when there is no state file."""
     tier_col = {"A": "var(--seq-a)", "B": "var(--seq-b)", "C": "var(--seq-c)", "D": "var(--seq-d)", "not audited": "var(--none)"}
     audit_col = {"passed": "var(--good)", "partial": "var(--warning)", "failed": "var(--critical)", "not audited": "var(--none)"}
@@ -797,7 +797,7 @@ def line_chart(f: Figure) -> str:
     series = f["series"]
     xs = [p[0] for s in series for p in s["points"]]
     ys = [p[1] for s in series for p in s["points"]]
-    xt, yt = nice_ticks(min(xs), max(xs), 6), nice_ticks(min(ys + [0]), max(ys))
+    xt, yt = nice_ticks(min(xs), max(xs), n=6), nice_ticks(min(ys + [0]), max(ys))
     W, H, left, t, b = 680, 320, 56, 10, 44
     r = 24 + 7 * max(len(s["name"]) for s in series) if len(series) <= 4 else 24
     X = lambda v: left + (W - left - r) * (v - xt[0]) / (xt[-1] - xt[0])  # noqa: E731
@@ -1121,7 +1121,7 @@ def main() -> None:
         return
     report = report_p.read_text(encoding="utf-8")
     problems.extend(numcheck.check_prose(report, report_p.name, folder / "evidence"))
-    motion, domain_tiers, report_lang = read_motion(folder, lang)
+    motion, domain_tiers, report_lang = read_motion(folder, lang=lang)
     code = lang or LANG_NAMES.get(report_lang.lower(), "en" if not report_lang else None)
     if code not in STRINGS:
         problems.append(f"LANG {lang or report_lang}: no interface strings; using English")
@@ -1177,7 +1177,7 @@ def main() -> None:
     # A tab with no content is not shown; a later tab is one more entry here.
     tabs = [(k, label, content) for k, label, content in [
         ("report", "nav_report", f'<article id="report"><h2>{esc(T("nav_report"))}</h2>{body}</article>'),
-        ("record", "nav_record", record_charts(ev, claims, concessions, cruxes, domain_tiers, reqs) + key),
+        ("record", "nav_record", record_charts(ev, claims, concessions, cruxes, domain_tiers, reqs=reqs) + key),
         ("confrontation", "nav_confrontation", confrontation),
         ("methodology", "nav_method", f'<article class="method">{method}</article>' if method else ""),
     ] if content]
