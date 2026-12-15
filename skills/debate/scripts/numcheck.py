@@ -8,6 +8,7 @@ the Report's precision: "EUR 80 million" matches "79,6 mio EUR", "EUR 1.2 billio
 and "80" does not match "75". Signs are ignored, because a table's "−53" is the Report's "a loss of 53".
 """
 import re
+from collections.abc import Collection, Iterable
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
@@ -45,16 +46,17 @@ class Num:
     """
     __slots__ = ("text", "start", "values", "scale", "pct")
 
-    def __init__(self, text, start, values, scale, pct=False):
+    def __init__(self, text: str, start: int, values: set[tuple[Decimal, int]], scale: Decimal,
+                 pct: bool = False) -> None:
         """Stores the number's written text, its offset in the text, its readings, its scale and its percent flag."""
         self.text, self.start, self.values, self.scale, self.pct = text, start, values, scale, pct
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Returns the text, the possible values and the scale, for debugging."""
         return f"Num({self.text!r}, {sorted(str(v) for v, _ in self.values)}, scale={self.scale})"
 
 
-def read_number_values(s):
+def read_number_values(s: str) -> set[tuple[Decimal, int]]:
     """Returns every (value, decimals) a written number can mean, in the English and the Slovenian convention.
 
     :param s: the number as written, such as "1.200,5" or "1,200".
@@ -63,7 +65,7 @@ def read_number_values(s):
     s = re.sub(f"[{SPACES}]", "", s)
     if not re.search(r"[.,]", s):
         return {(Decimal(s), 0)}
-    out = set()
+    out: set[tuple[Decimal, int]] = set()
     for thou, dec in ((",", "."), (".", ",")):
         groups = s.split(dec)
         if len(groups) > 2:
@@ -81,7 +83,7 @@ def read_number_values(s):
     return out
 
 
-def _is_reference(masked, m):
+def _is_reference(masked: str, m: re.Match[str]) -> bool:
     """Returns whether the regex match is a number that names something rather than measuring it.
 
     Such numbers are an article, page or case number, an ID, a year, a Slovenian ordinal or a vote count.
@@ -100,7 +102,7 @@ def _is_reference(masked, m):
     return bool(re.search(r"(?:[A-Za-z]-|\d/|\d:|(?:19|20)\d\d[-–/])$", before) or re.match(r"[/:]\d", after))
 
 
-def find_numbers(text, quantities_only=True):
+def find_numbers(text: str, quantities_only: bool = True) -> list[Num]:
     """Returns the Nums found in a text, in reading order.
 
     :param text: the text to read.
@@ -122,12 +124,12 @@ def find_numbers(text, quantities_only=True):
     return found
 
 
-def _round_half_up(q, d):
+def _round_half_up(q: Decimal, d: int) -> Decimal:
     """Returns the Decimal q rounded half-up to d decimal places."""
     return q.quantize(Decimal(1).scaleb(-d), rounding=ROUND_HALF_UP)
 
 
-def number_matches_pool(n, pool):
+def number_matches_pool(n: Num, pool: Iterable[Num]) -> bool:
     """Returns whether Num n is one of the Nums in pool: the same quantity, the pool's number rounded to n's precision.
 
     A pool number without a scale word is also read at n's scale (a table headed "mio EUR").
@@ -144,13 +146,13 @@ def number_matches_pool(n, pool):
     return False
 
 
-def read_blockquote_section(text, name):
+def read_blockquote_section(text: str, name: str) -> str:
     """Returns the blockquoted lines of the "## <name>" section of an Evidence file, joined; "" if it has none."""
     m = re.search(rf"^## {name}\s*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
     return " ".join(ln.lstrip(">").strip() for ln in m.group(1).splitlines() if ln.startswith(">")) if m else ""
 
 
-def evidence_numbers(text, translation=True):
+def evidence_numbers(text: str, translation: bool = True) -> list[Num]:
     """Returns every Num in an Evidence file's Quote and Context (both verbatim from the source) and its Translation.
 
     :param text: the Evidence file's text.
@@ -167,16 +169,17 @@ PERCENT_UNIT = re.compile(r"%|\bper ?cent|\bodstot", re.I)
 SHARE_UNIT = re.compile(r"\b(?:share|rate|ratio|fraction|delež\w*|stopnj\w*)\b", re.I)
 
 
-def unit_scale(unit):
+def unit_scale(unit: str | None) -> Decimal:
     """Returns the multiplier of the scale word in a figure's unit ("EUR million" is 10**6), or 1 for none."""
-    for m in re.finditer(r"\b(?=\w)", unit or ""):
+    unit = unit or ""
+    for m in re.finditer(r"\b(?=\w)", unit):
         for rx, mult in SCALES:
             if rx.match(unit, m.start()):
                 return mult
     return Decimal(1)
 
 
-def value_matches(v, unit, pool):
+def value_matches(v: float, unit: str | None, pool: Collection[Num]) -> bool:
     """Returns whether a figure value is one of the Nums in pool, rounded to the value's precision (80.0 is read as 80).
 
     A percentage may be a fraction in the Evidence, and a share a percentage (see PERCENT_UNIT).
@@ -186,7 +189,7 @@ def value_matches(v, unit, pool):
     :param pool: the Nums of the cited Evidence.
     """
     d = Decimal(repr(v)).normalize()
-    num = lambda k: Num(str(v), 0, {(abs(d), max(0, -d.as_tuple().exponent))}, unit_scale(unit) * k)  # noqa: E731
+    num = lambda k: Num(str(v), 0, {(abs(d), max(0, -int(d.as_tuple().exponent)))}, unit_scale(unit) * k)  # noqa: E731
     if number_matches_pool(num(1), pool):
         return True
     if PERCENT_UNIT.search(unit or ""):
@@ -200,7 +203,7 @@ def value_matches(v, unit, pool):
 SENTENCE_RE = re.compile(r"(?<=[.!?])\s+(?=[A-ZČŠŽ(\"“„»*])")
 
 
-def _load_evidence_pool(pools, evdir, evidence_id):
+def _load_evidence_pool(pools: dict[str, list[Num] | None], evdir: str | Path, evidence_id: str) -> list[Num] | None:
     """Returns the Nums of one Evidence file, read once and kept in pools; None if the file does not exist.
 
     :param pools: the cache, from Evidence ID to its Nums (or None), filled in by this call.
@@ -213,7 +216,8 @@ def _load_evidence_pool(pools, evdir, evidence_id):
     return pools[evidence_id]
 
 
-def check_prose(text, name, evdir, extra_ids=None, first_line=1):
+def check_prose(text: str, name: str, evdir: str | Path, extra_ids: Iterable[str] | None = None,
+                first_line: int = 1) -> list[str]:
     """Returns the NUMBER problems of a text: in each sentence (or table row) that cites Evidence, the numbers that
     none of the cited Evidence files states.
 
@@ -227,7 +231,8 @@ def check_prose(text, name, evdir, extra_ids=None, first_line=1):
     :param first_line: the number of the text's first line in its file.
     :returns: one problem line per sentence with unmatched numbers; empty when there are none.
     """
-    pools, problems = {}, []
+    pools: dict[str, list[Num] | None] = {}
+    problems: list[str] = []
     extra_ids = list(extra_ids or [])
 
     fence = False

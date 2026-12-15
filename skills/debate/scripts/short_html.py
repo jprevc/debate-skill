@@ -17,13 +17,17 @@ Prints problems one per line, like report_html.py:
   FIGURE   a figure the short report shows is malformed (the checks of report_html.py)
 Exit code 0 always.
 """
+from __future__ import annotations
+
 import contextlib
 import html
 import json
 import os
 import re
 import urllib.parse
+from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 import report_html as R
 
@@ -49,7 +53,8 @@ SIDE_WORDS = {"pro": "PRO", "za": "PRO", "con": "CON", "proti": "CON"}
 TURN_RE = re.compile(r"^\s*[-*] \*\*(Pro|Con|Za|Proti) · ([^*]+?)\*\*:?\s*(.+)$", re.M)
 PIN_NO = {"PRO": "1", "CON": "2"}
 
-SUI = {
+# Interface strings: values are strings or nested dicts of strings, so one precise type would hide nothing.
+SUI: dict[str, dict[str, Any]] = {
     "en": {
         "brand": "Short report", "skip": "Skip to content", "nav": "Sections",
         "notice": "This page maps the evidence and the cruxes of the debate. It does not recommend a decision: "
@@ -109,29 +114,32 @@ SUI = {
 }
 CHIP_CLASS = {"settled": "settled", "unsettled": "open", "leaning Pro": "za", "leaning Con": "proti"}
 
-problems = []
-S = SUI["en"]
+problems: list[str] = []
+S: dict[str, Any] = SUI["en"]  # the strings of the language being built; see SUI
+
+# A figure, as parsed from figures.json; its shape is checked by report_html.check_figure.
+Figure = dict[str, Any]
 
 
-def esc(s):
+def esc(s: object) -> str:
     return html.escape(str(s), quote=True)
 
 
-def slug(s):
+def slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
 
 
-def words(s):
+def words(s: str) -> int:
     return len(re.sub(r"\[(E-[A-Z0-9-]+)\]\([^)]*\)", "", s).split())
 
 
 # ---------- inline markdown ----------
 
-def ev_link(i):
+def ev_link(i: str) -> str:
     return f'<a class="ev" href="{R.EVDIR}/{i}.md">{i}</a>'
 
 
-def inline(t, chips=True):
+def inline(t: str, chips: bool = True) -> str:
     """The inline Markdown the Report and the template use: Evidence links, other links, bold, italics."""
     t = html.escape(t.strip(), quote=False)
     t = re.sub(rf"\[({R.EID})\]\([^)]*\)", lambda m: ev_link(m.group(1)), t)
@@ -145,22 +153,22 @@ def inline(t, chips=True):
     return re.sub(r"\(\s*(" + pill + r"(?:\s*[,;]\s*" + pill + r")*)\s*\)", r"\1", t)
 
 
-def nobreak(h):
+def nobreak(h: str) -> str:
     """Keep "≈ 1" and a number with a short unit ("1 mrd", "18 %") on one line; the rest may wrap."""
     h = re.sub(r"(?<=[≈~<>\d]) (?=[\d\w%€$£]{1,4}(?:[ ,.;]|$))(?![^<]*>)", "&nbsp;", h)
     return re.sub(r"\b([A-Z]{3}|[€$£]) (?=\d)(?![^<]*>)", r"\1&nbsp;", h)  # "EUR 80", "€ 5"
 
 
-def chip(status):
+def chip(status: str) -> str:
     return f'<span class="chip {CHIP_CLASS[status]}">{esc(S["chip"][status])}</span>'
 
 
-def bullets(text):
+def bullets(text: str | None) -> list[str]:
     return [b.strip() for b in re.findall(r"^\s*[-*] (.+)$", text or "", re.M)]
 
 
-def fields(body):
-    out = {}
+def fields(body: str) -> dict[str, str]:
+    out: dict[str, str] = {}
     for label, val in FIELD_RE.findall(body):
         out[LABEL_KEY[label]] = val.strip()
     return out
@@ -168,9 +176,10 @@ def fields(body):
 
 # ---------- reading ----------
 
-def sections(md):
+def sections(md: str) -> tuple[dict[str, tuple[str, str]], list[str]]:
     """{key: (heading, body)} for each "## Heading <!-- key -->"."""
-    out, order = {}, []
+    out: dict[str, tuple[str, str]] = {}
+    order: list[str] = []
     for m in re.finditer(r"^## (.+?)\s*<!--\s*(\w+)\s*-->\s*$\n(.*?)(?=^## |\Z)", md, re.S | re.M):
         head, key, body = m.group(1).strip(), m.group(2).strip(), m.group(3)
         if key not in SECTIONS:
@@ -184,10 +193,10 @@ def sections(md):
     return out, order
 
 
-def report_dims(report):
+def report_dims(report: str) -> dict[str, dict[str, list[str]]]:
     """{Dimension: {"Settled": [...], "Open questions": [...], "Value questions": [...]}} from Section 2."""
     sec = re.search(r"^## 2\..*?\n(.*?)(?=^## 3\.|\Z)", report, re.S | re.M)
-    out = {}
+    out: dict[str, dict[str, list[str]]] = {}
     for m in re.finditer(r"^### (.+?)\n(.*?)(?=^### |\Z)", sec.group(1) if sec else "", re.S | re.M):
         body = m.group(2)
         parts = {R.LABEL_WORDS[k]: v for k, v in re.findall(
@@ -196,9 +205,9 @@ def report_dims(report):
     return out
 
 
-def check_mirror(original, translated, name):
+def check_mirror(original: str, translated: str, name: str) -> None:
     """A translated short report has the original's sections, and per card the same Evidence, in the same order."""
-    def shape(md):
+    def shape(md: str) -> tuple[list[str], list[list[str]]]:
         secs, _ = sections(strip_comments(md))
         cards = re.findall(r"^### .+?\n(.*?)(?=^### |\Z)", secs.get("dimensions", ("", ""))[1], re.S | re.M)
         return list(secs), [sorted(set(re.findall(rf"\[({R.EID})\]", c))) for c in cards]
@@ -215,11 +224,11 @@ def check_mirror(original, translated, name):
             problems.append(f"SHORT {name}: card {i} cites {', '.join(sorted(set(y) ^ set(x)))} differently from report-short.md")
 
 
-def strip_comments(t):
+def strip_comments(t: str) -> str:
     return re.sub(r"<!--(?!\s*\w+\s*-->).*?-->", "", t, flags=re.S)  # keeps the section keys
 
 
-def num(s):
+def num(s: str) -> float:
     s = s.strip()
     if S["code"] == "sl":
         s = s.replace(".", "").replace(",", ".")
@@ -230,11 +239,11 @@ def num(s):
 
 # ---------- figures ----------
 
-def fig_spec(f):
+def fig_spec(f: Figure) -> dict[str, Any]:
     """What the page script needs to draw a figure, after checking its pins."""
     keep = ("id", "type", "title", "unit", "categories", "series", "x_label", "y_label", "emphasis")
     spec = {k: f[k] for k in keep if k in f}
-    pins = []
+    pins: list[dict[str, Any]] = []
     for p in f.get("pins", []):
         side = SIDE_WORDS.get(str(p.get("side", "")).lower())
         at = p.get("at")
@@ -255,7 +264,7 @@ def fig_spec(f):
     return spec
 
 
-def figure_block(f, spec):
+def figure_block(f: Figure, spec: Mapping[str, Any] | None) -> str:
     legend = ""
     if f.get("type") == "bar" and len(f.get("series", [])) > 1:
         legend = '<span class="legend">' + "".join(
@@ -270,17 +279,18 @@ def figure_block(f, spec):
 
 # ---------- pieces of the page ----------
 
-def note(side, text, pinned):
+def note(side: str, text: str, pinned: bool) -> str:
     pin = f'<span class="pin" aria-hidden="true">{PIN_NO[side]}</span>' if pinned else ""
     cls = "za" if side == "PRO" else "proti"
     return f'<div class="note {cls}">{pin}<b>{esc(R.STRINGS[S["code"]][side])}</b>{inline(text)}</div>'
 
 
-def pinned_sides(spec):
+def pinned_sides(spec: Mapping[str, Any] | None) -> set[str]:
     return {p["side"] for p in (spec or {}).get("pins", [])}
 
 
-def deep_panel(dim, rdims, card, sfx, has_conf, heading="h4"):
+def deep_panel(dim: str, rdims: Mapping[str, Mapping[str, list[str]]], card: Mapping[str, str], sfx: str,
+               has_conf: bool, heading: str = "h4") -> str:
     p = rdims.get(dim, {})
     h = '<div class="deep-part">'
     for key in R.BLOCKS:
@@ -308,21 +318,22 @@ def deep_panel(dim, rdims, card, sfx, has_conf, heading="h4"):
     return h + f'<p class="deeplinks">{links}</p></div>'
 
 
-def details(inner, sub=None):
+def details(inner: str, sub: str | None = None) -> str:
     sub = S["more_sub"] if sub is None else sub
     return (f'<details class="deep"><summary>{esc(S["more"])} <span class="sum-sub">{esc(sub)}</span></summary>'
             f'<div class="deep-body">{inner}</div></details>')
 
 
-def check_card_balance(where, pro, con):
+def check_card_balance(where: str, pro: str, con: str) -> None:
     a, b = words(pro), words(con)
     if min(a, b) >= 8 and max(a, b) > 2 * min(a, b):
         problems.append(f"BALANCE {where}: Pro {a} words, Con {b} words")
 
 
-def scale_html(text, top):
+def scale_html(text: str, top: float) -> str:
     parts = [x.strip() for x in text.split("·")]
-    rows, unit = [], ""
+    rows: list[tuple[str, str, float]] = []
+    unit = ""
     for x in parts:
         m = re.match(r"^(.+?)\s+(-?[\d.,]+)$", x)
         if m:
@@ -341,8 +352,8 @@ def scale_html(text, top):
     return f'<div class="mc" role="img" aria-label="{esc(aria)}">{bars}<div class="mc-u">{esc(unit)}</div></div>'
 
 
-def scale_max(cards):
-    top = 0
+def scale_max(cards: Iterable[Mapping[str, str]]) -> float:
+    top = 0.0
     for c in cards:
         for x in c.get("Scale", "").split("·"):
             m = re.match(r"^.+?\s+(-?[\d.,]+)$", x.strip())
@@ -354,7 +365,7 @@ def scale_max(cards):
 
 # ---------- the page ----------
 
-def build(folder, outdir, lang, code):
+def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path, int, int] | None:
     """Write outputs/report-short[-<lang>].html; return (path, figures shown, Evidence embedded) or None."""
     global S
     S = dict(SUI.get(code, SUI["en"]), code=code)
@@ -379,7 +390,7 @@ def build(folder, outdir, lang, code):
     for e in ev.values():
         if e["url"] and not re.match(r"[a-z][a-z0-9+.-]*:", e["url"], re.I):
             e["url"] = urllib.parse.quote(os.path.relpath(folder / e["url"], outdir))
-    figs = {}
+    figs: dict[str, Figure] = {}
     fp = folder / f"figures{sfx}.json"
     if not fp.exists():
         fp = folder / "figures.json"
@@ -388,9 +399,9 @@ def build(folder, outdir, lang, code):
             figs = {f.get("id"): f for f in json.loads(fp.read_text(encoding="utf-8")).get("figures", [])}
         except json.JSONDecodeError as e:
             problems.append(f"FIGURE {fp.name}: invalid JSON — {e}")
-    shown = {}
+    shown: dict[str, dict[str, Any]] = {}
 
-    def use_fig(fid, where):
+    def use_fig(fid: str, where: str) -> tuple[Figure, dict[str, Any]] | tuple[None, None]:
         f = figs.get(fid)
         if not f:
             problems.append(f"SHORT {where}: figure '{fid}' is not in {fp.name}")
@@ -410,9 +421,9 @@ def build(folder, outdir, lang, code):
     lede = paras[0] if paras else ""
     meta = paras[1] if len(paras) > 1 else ""
     secs, order = sections(md)
-    attached = []  # Dimensions shown in the figures section instead of as cards
+    attached: list[str] = []  # Dimensions shown in the figures section instead of as cards
 
-    out = {}
+    out: dict[str, str] = {}
     # glance
     if "glance" in secs:
         head, body = secs["glance"]
@@ -431,9 +442,9 @@ def build(folder, outdir, lang, code):
     # key figures
     if "figures" in secs:
         head, body = secs["figures"]
-        lead = body.split("\n### ", 1)[0]
+        lead_text = body.split("\n### ", 1)[0]
         h = f'<section id="figures"><h2>{esc(head)}</h2>' + "".join(
-            f'<p class="sub">{inline(x)}</p>' for x in re.split(r"\n\s*\n", lead) if x.strip())
+            f'<p class="sub">{inline(x)}</p>' for x in re.split(r"\n\s*\n", lead_text) if x.strip())
         deep_dims = []
         for m in re.finditer(r"^### (.+?)\n(.*?)(?=^### |\Z)", body, re.S | re.M):
             fid, fl = m.group(1).strip(), fields(m.group(2))
@@ -459,7 +470,7 @@ def build(folder, outdir, lang, code):
     cards = []
     if "dimensions" in secs:
         head, body = secs["dimensions"]
-        lead = body.split("\n### ", 1)[0]
+        lead_text = body.split("\n### ", 1)[0]
         for m in re.finditer(r"^### (.+?)\n(.*?)(?=^### |\Z)", body, re.S | re.M):
             cards.append(dict(fields(m.group(2)), dim=m.group(1).strip()))
     card_dims = [c["dim"] for c in cards]
@@ -481,10 +492,10 @@ def build(folder, outdir, lang, code):
         qs = []
         for d, parts in rdims.items():
             for b in parts.get("Open questions", []):
-                s = re.search(R.STATUS_MARK, b)
-                if s:
+                st_m = re.search(R.STATUS_MARK, b)
+                if st_m:
                     q = re.match(r"^\*\*(.+?)\*\*", b)
-                    qs.append((R.STATUS_WORDS[s.group(1)], q.group(1) if q else b[:80], d))
+                    qs.append((R.STATUS_WORDS[st_m.group(1)], q.group(1) if q else b[:80], d))
         n = len(qs)
         groups = ""
         if n:
@@ -495,11 +506,11 @@ def build(folder, outdir, lang, code):
                 g = [q for q in qs if q[0] == st]
                 if not g:
                     continue
-                items = "".join(f'<li><i class="u {CHIP_CLASS[st]}" aria-hidden="true"></i>'
+                uq_items = "".join(f'<li><i class="u {CHIP_CLASS[st]}" aria-hidden="true"></i>'
                                 + (f'<a href="#{anchor[d]}">{inline(q, False)}</a>' if d in anchor else inline(q, False)) + "</li>"
                                 for _, q, d in g)
                 groups += (f'<div class="ugroup"><div class="uhead"><b>{len(g)}</b> {esc(S["groups"][st])}</div>'
-                           f'<ul class="uq">{items}</ul></div>')
+                           f'<ul class="uq">{uq_items}</ul></div>')
         counts = ", ".join(f'{sum(1 for q in qs if q[0] == st)} {S["groups"][st]}' for st in ("settled", "leaning Pro", "leaning Con", "unsettled"))
         units = (f'<figure class="units" aria-label="{esc(S["status_title"].format(n=n))}: {esc(counts)}">'
                  f'<figcaption><b>{esc(S["status_title"].format(n=n))}</b></figcaption><div class="urow">{groups}</div></figure>') if n else ""
@@ -606,14 +617,14 @@ def build(folder, outdir, lang, code):
             problems.append(f"SHORT: {i} failed the Audit; take it out")
         elif ev[i]["audit"] == "not audited":
             problems.append(f"SHORT: {i} was never audited")
-    keep = {}
+    keep: dict[str, dict[str, Any]] = {}
     for i in cited:
         if i in ev:
-            e = ev[i]
-            q = e["quote"] if len(e["quote"]) <= 1500 else e["quote"][:1500].rsplit(" ", 1)[0] + " …"
-            keep[i] = {"title": e["title"], "publisher": e["publisher"], "published": e["published"], "url": e["url"],
-                       "quote": q, "translation": e["translation"][:1500], "tier": e["tier"], "audit": e["audit"],
-                       "cherry": e["cherry"]}
+            entry = ev[i]
+            quote_text = entry["quote"] if len(entry["quote"]) <= 1500 else entry["quote"][:1500].rsplit(" ", 1)[0] + " …"
+            keep[i] = {"title": entry["title"], "publisher": entry["publisher"], "published": entry["published"], "url": entry["url"],
+                       "quote": quote_text, "translation": entry["translation"][:1500], "tier": entry["tier"], "audit": entry["audit"],
+                       "cherry": entry["cherry"]}
     ui = dict(S["drawer"], closer_pro=S["closer"]["PRO"], closer_con=S["closer"]["CON"], tiers=R.STRINGS[code]["tier_names"], dec="," if code == "sl" else ".",
               thou="." if code == "sl" else ",", evdir=R.EVDIR)
     jdump = lambda o: json.dumps(o, ensure_ascii=False).replace("</", "<\\/")  # noqa: E731
@@ -655,7 +666,7 @@ def build(folder, outdir, lang, code):
     return outp, len(shown), len(keep)
 
 
-def main(args):
+def main(args: list[str]) -> None:
     lang = None
     if "--lang" in args:
         i = args.index("--lang")

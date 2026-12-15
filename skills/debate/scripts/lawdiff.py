@@ -7,6 +7,7 @@ exactly, so that the caller shows the article in force and the amending article 
 """
 import re
 import unicodedata
+from typing import Any
 
 ARTICLE_NUM = r"\d+\.[a-zčšž]?"  # "2.", "3.a"
 ARTICLE_HEAD = re.compile(rf"^({ARTICLE_NUM}) člen$")
@@ -49,7 +50,8 @@ def strip_act_citation(body):
 def law_articles(lines):
     """{'2.': {'num', 'title', 'paras'}} from a PIS consolidated text: each article's first appearance, up to the
     amending acts' provisions. A paragraph starts with (n); bullets and table rows join the paragraph above."""
-    arts, cur = {}, None
+    arts: dict[str, Any] = {}
+    cur = None
     for ln in lines:
         if AMENDING_ACT.match(ln):
             break
@@ -99,7 +101,7 @@ def act_section(articles, name, wanted=None):
     if wanted:
         keep = {_art(w.strip()) for w in wanted.split(",") if w.strip()}
         return [(n, b) for n, b in articles if n in keep]
-    out = []
+    out: list[Any] = []
     for n, b in articles:
         cites = re.match(r"^V Zakonu o ", b)
         if out and (cites or b.startswith("(")):
@@ -125,7 +127,9 @@ def amended_article(body):
 
 def quoted(body):
     """The body with each top-level »…« replaced by ⟦i⟧, and the quoted texts."""
-    out, quotes, depth, buf = "", [], 0, ""
+    out = ""
+    quotes: list[str] = []
+    depth, buf = 0, ""
     for ch in body:
         if ch == "»":
             if depth:
@@ -241,9 +245,9 @@ def apply_amendment(body, law):
     it can't place exactly."""
     text, quotes = quoted(strip_act_citation(body))
     sentences = [s.strip() for s in re.split(r"(?<=[.⟧])\s+(?=[A-ZČŠŽ0-9])", text) if s.strip()]
-    changes = {}
+    changes: dict[str, Any] = {}
     edited = {}  # law article -> _Article being edited by "V N. členu …" sentences
-    renumberings = {}  # law article -> [(old paragraph number, the new number the bill gives it)]
+    renumberings: dict[str, Any] = {}  # law article -> [(old paragraph number, the new number the bill gives it)]
     target = None  # the law article the current sentence edits: the last one a "V N. členu" named
 
     def article(num):

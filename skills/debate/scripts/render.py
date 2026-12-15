@@ -16,12 +16,13 @@ import json
 import sys
 from pathlib import Path
 
-from playwright.sync_api import Error, sync_playwright
+# playwright is a uv-script-only dependency (not installed for mypy), so it has no stubs here.
+from playwright.sync_api import Browser, Error, Playwright, sync_playwright  # type: ignore[import-not-found]
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
 
-def find_fallback_browsers():
+def find_fallback_browsers() -> list[str]:
     """Returns the paths of the Chromium executables already in ~/.cache/ms-playwright, newest first; empty if none."""
     root = Path.home() / ".cache" / "ms-playwright"
     found = sorted(root.glob("chromium_headless_shell-*/*/chrome-headless-shell"), reverse=True)
@@ -29,7 +30,7 @@ def find_fallback_browsers():
     return [str(p) for p in found]
 
 
-def launch_chromium(p):
+def launch_chromium(p: Playwright) -> Browser:
     """Returns a launched headless Chromium, trying Playwright's own browser and then any cached one.
 
     Exits with an install hint when no Chromium can be launched.
@@ -50,7 +51,7 @@ def launch_chromium(p):
     sys.exit("No Chromium found. Run: uv run --with playwright==1.65.2 playwright install chromium-headless-shell")
 
 
-def main():
+def main() -> None:
     """Renders the page named on the command line and prints it as JSON on stdout (see the module docstring)."""
     ap = argparse.ArgumentParser()
     ap.add_argument("url")
