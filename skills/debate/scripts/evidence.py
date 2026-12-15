@@ -1125,9 +1125,9 @@ def _calc_inputs(folder: Path, operands: Sequence[tuple[str, str]],
             hits = []
             words = re.compile(r"\s+".join(map(re.escape, phrase.split())), re.I) if phrase else None
             for name in ("Quote", "Context"):
-                body = numcheck.section(text, name)  # noqa: B023 - passages() is only called within this loop iteration
+                body = numcheck.read_blockquote_section(text, name)  # noqa: B023 - passages() is only called within this loop iteration
                 spots = [(m.start(), m.end()) for m in words.finditer(body)] if words else []
-                for n in numcheck.numbers(body, quantities_only=False):
+                for n in numcheck.find_numbers(body, quantities_only=False):
                     if not any(abs(pv) == v or abs(pv) * n.scale == v for pv, _ in n.values):  # noqa: B023 - same: called within this iteration
                         continue
                     # 0 when the phrase contains the number, else how far the number stands from the phrase
