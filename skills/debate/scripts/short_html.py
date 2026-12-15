@@ -291,6 +291,17 @@ def pinned_sides(spec: Mapping[str, Any] | None) -> set[str]:
 
 def deep_panel(dim: str, rdims: Mapping[str, Mapping[str, list[str]]], card: Mapping[str, str], sfx: str,
                has_conf: bool, heading: str = "h4") -> str:
+    """Returns the HTML for one dimension's expandable deep part: the dimension's blocks, what each side concedes,
+    the shortened exchange, and links to the full chapter (and confidence section) of the long report.
+
+    :param dim: the dimension's name, as in the report; it also forms the link anchors.
+    :param rdims: each dimension's blocks, keyed by dimension and then by block name, each a list of bullet texts.
+    :param card: the dimension's card fields (``Pro concedes``, ``Con concedes``, ``Exchange``).
+    :param sfx: the language suffix of the long report's file name, or "" for the default language.
+    :param has_conf: whether the long report has a confidence section for this dimension to link to.
+    :param heading: the tag used for the part's sub-headings.
+    :returns: the ``deep-part`` div; a part with no blocks, concessions or exchange holds only the links.
+    """
     p = rdims.get(dim, {})
     h = '<div class="deep-part">'
     for key in R.BLOCKS:
@@ -331,6 +342,13 @@ def check_card_balance(where: str, pro: str, con: str) -> None:
 
 
 def scale_html(text: str, top: float) -> str:
+    """Returns the HTML of one card's scale as labelled bars, with the unit under them and a text alternative.
+
+    :param text: the card's ``Scale`` field: ``label value`` entries joined by "·"; an entry without a
+        number is taken as the unit (the last one wins).
+    :param top: the value that fills a whole bar; a negative value draws an empty bar.
+    :returns: the bars' ``mc`` div, or a plain note holding the text when it has no ``label value`` entry.
+    """
     parts = [x.strip() for x in text.split("·")]
     rows: list[tuple[str, str, float]] = []
     unit = ""
@@ -667,6 +685,11 @@ def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path
 
 
 def main(args: list[str]) -> None:
+    """Writes the short report for one debate and prints the problems found and a one-line summary.
+
+    :param args: the debate folder, then optionally ``--lang <code>`` anywhere; the option is removed from the list.
+    :raises IndexError: when no folder is given, or ``--lang`` has no value.
+    """
     lang = None
     if "--lang" in args:
         i = args.index("--lang")
