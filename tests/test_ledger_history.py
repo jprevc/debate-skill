@@ -21,7 +21,7 @@ EV = "---\nadded_by: PRO\ntitle: t\npublisher: p\n---\n\n## Quote\n\nq\n"
 
 
 class History(unittest.TestCase):
-    def test_archived_citations_count_and_archived_files_are_not_checked(self):
+    def test_archived_citations_count_and_archived_files_are_not_checked(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             agent = Path(tmp) / "agent"
             (agent / "evidence").mkdir(parents=True)
@@ -40,7 +40,7 @@ class History(unittest.TestCase):
 
 
 class LiveVerify(unittest.TestCase):
-    def test_a_source_many_evidence_quote_is_downloaded_once(self):
+    def test_a_source_many_evidence_quote_is_downloaded_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             agent = Path(tmp)
             (agent / "evidence").mkdir()
