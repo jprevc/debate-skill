@@ -39,6 +39,7 @@ def _art(num: str) -> str:
 
 
 def one_line(s: str) -> str:
+    """Returns the text with every run of whitespace collapsed to one space."""
     return re.sub(r"\s+", " ", s).strip()
 
 
@@ -173,6 +174,7 @@ def _new_article(text: str) -> tuple[str, list[str]]:
 
 
 def render_article(num: str, title: str, paras: list[str]) -> str:
+    """Returns an article as one line: its number and title followed by its paragraphs, skipping empty parts."""
     return " ".join(x for x in [f"{num} člen", title, *paras] if x)
 
 

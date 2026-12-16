@@ -100,12 +100,14 @@ class Evidence(TypedDict):
 
 
 class Claim(TypedDict):
+    """One claim in the debate: its side, type and whether it is still pending."""
     side: str
     type: str
     pending: bool
 
 
 class Crux(TypedDict):
+    """One dimension's crux summary: its dimension, the number of settled points, the factual disputes and the number of value disagreements."""
     dim: str
     settled: int
     factual: list[str]
@@ -121,7 +123,7 @@ EVDIR = "evidence"  # the Evidence folder as seen from the page; set in main()
 
 
 # ---------- interface language ----------
-# Canonical keys stay English (statuses, audit results, Claim types); T() gives the label.
+# Canonical keys stay English (statuses, audit results, Claim types); translate_ui() gives the label.
 # Report markers are parsed in either language: "· Status: leaning Pro" or "· Stanje: v prid strani Za".
 
 # The interface strings mix text, tuples, lists and nested dicts, and are looked up by key at run time.
@@ -251,7 +253,8 @@ LANG_NAMES = {"english": "en", "en": "en", "slovenian": "sl", "slovene": "sl", "
 UI = STRINGS["en"]
 
 
-def T(k: str) -> Any:  # Any: the value is whatever kind of string table entry k names
+def translate_ui(k: str) -> Any:  # Any: the value is whatever kind of string table entry k names
+    """Returns the report-language entry for the string-table key, or the key itself when the table has no such entry."""
     return UI.get(k, k)
 
 
@@ -270,6 +273,7 @@ LABEL_RE = "|".join(sorted(map(re.escape, LABEL_WORDS), key=len, reverse=True))
 # ---------- reading the record ----------
 
 def section(text: str, name: str) -> str:
+    """Returns the quoted (`>`) lines of the `## name` section as one text, or an empty string when the section is missing."""
     m = re.search(rf"^## {re.escape(name)}\s*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
     if not m:
         return ""
@@ -277,6 +281,7 @@ def section(text: str, name: str) -> str:
 
 
 def audit_result(text: str) -> str:
+    """Returns the audit verdict of an Evidence file: `passed`, `partial`, `failed`, or `not audited` when it has no audit."""
     found = audit_field(text, "Quote found").lower()
     if not found:
         return "not audited"
@@ -303,6 +308,7 @@ def infer_result(found: str, sup: str, cherry: str) -> str:
 
 
 def load_evidence(folder: Path) -> dict[str, Evidence]:
+    """Returns the debate's Evidence files, read from its evidence folder, keyed by Evidence ID."""
     ev: dict[str, Evidence] = {}
     for f in sorted((folder / "evidence").glob("E-*.md")):
         text = f.read_text(encoding="utf-8")
@@ -336,6 +342,7 @@ def load_evidence(folder: Path) -> dict[str, Evidence]:
 
 
 def load_cases(folder: Path) -> tuple[dict[str, Claim], dict[str, int]]:
+    """Returns the debate's claims keyed by ID, and the number of concessions per side."""
     claims: dict[str, Claim] = {}
     concessions = {s: 0 for s in SIDES}
     for f in sorted(folder.glob("*.md")):
@@ -429,11 +436,13 @@ def crux_map(report: str) -> list[Crux]:
 
 # ---------- SVG helpers ----------
 
-def esc(s: object) -> str:
+def escape_html(s: object) -> str:
+    """Returns the value as text that is safe inside HTML, quotes included."""
     return html.escape(str(s), quote=True)
 
 
 def nice_ticks(lo: float, hi: float, *, n: int = 5) -> list[float]:
+    """Returns about `n` evenly spaced round axis tick values covering `lo` to `hi`."""
     if hi <= lo:
         hi = lo + 1
     raw = (hi - lo) / n
@@ -451,14 +460,17 @@ def nice_ticks(lo: float, hi: float, *, n: int = 5) -> list[float]:
 
 
 def localize_num(s: str) -> str:
+    """Returns the formatted number with the report language's separators (Slovenian swaps comma and dot)."""
     return s.replace(",", "\u2009").replace(".", ",").replace("\u2009", ".") if UI["lang"] == "sl" else s
 
 
 def fmt(v: float | None) -> str:
+    """Returns the number as shortened text in the report language, or a dash for `None`."""
     return localize_num(_fmt(v))
 
 
 def fmt_full(v: float | None) -> str:
+    """Returns the number in full as text in the report language, or a dash for `None`."""
     return localize_num(_fmt_full(v))
 
 
@@ -475,8 +487,9 @@ def _fmt_full(v: float | None) -> str:
 
 
 def legend(items: Iterable[tuple[str, str]]) -> str:
+    """Returns the HTML legend for the (name, colour) pairs."""
     return '<div class="legend">' + "".join(
-        f'<span><i style="background:{c}"></i>{esc(T(n))}</span>' for n, c in items) + "</div>"
+        f'<span><i style="background:{c}"></i>{escape_html(translate_ui(n))}</span>' for n, c in items) + "</div>"
 
 
 def stacked_rows(rows: Sequence[tuple[str, Mapping[str, int]]], keys: Iterable[str], colors: Mapping[str, str], total_label: str) -> str:
@@ -487,16 +500,16 @@ def stacked_rows(rows: Sequence[tuple[str, Mapping[str, int]]], keys: Iterable[s
     for i, (label, counts) in enumerate(rows):
         y = i * (bh + gap) + 4
         total = sum(counts.values()) or 1
-        out.append(f'<text x="0" y="{y + bh / 2 + 4}" class="lab">{esc(label)}</text>')
+        out.append(f'<text x="0" y="{y + bh / 2 + 4}" class="lab">{escape_html(label)}</text>')
         x = float(lw)
         avail = W - lw - 40
         segs = [(k, counts.get(k, 0)) for k in keys if counts.get(k, 0)]
         for j, (k, c) in enumerate(segs):
             w = avail * c / total
             gapw = 2 if j < len(segs) - 1 else 0
-            tip = f"{label} · {T(k)}: {c} {T('of')} {total} {total_label} ({100 * c / total:.0f}{' %' if UI['lang'] == 'sl' else '%'})"
+            tip = f"{label} · {translate_ui(k)}: {c} {translate_ui('of')} {total} {total_label} ({100 * c / total:.0f}{' %' if UI['lang'] == 'sl' else '%'})"
             out.append(f'<rect x="{x:.1f}" y="{y}" width="{max(w - gapw, 1):.1f}" height="{bh}" rx="{3 if j in (0, len(segs) - 1) else 0}" '
-                       f'fill="{colors[k]}" data-tip="{esc(tip)}" tabindex="0"/>')
+                       f'fill="{colors[k]}" data-tip="{escape_html(tip)}" tabindex="0"/>')
             x += w
         out.append(f'<text x="{W - 34}" y="{y + bh / 2 + 4}" class="lab num">{sum(counts.values())}</text>')
     out.append("</svg>")
@@ -504,35 +517,39 @@ def stacked_rows(rows: Sequence[tuple[str, Mapping[str, int]]], keys: Iterable[s
 
 
 def table(headers: Iterable[str], rows: Iterable[Iterable[object]]) -> str:
-    h = "".join(f"<th>{esc(T(x))}</th>" for x in headers)
-    b = "".join("<tr>" + "".join(f"<td>{esc(c)}</td>" for c in r) + "</tr>" for r in rows)
-    return f'<details class="tv"><summary>{T('table_view')}</summary><table><thead><tr>{h}</tr></thead><tbody>{b}</tbody></table></details>'
+    """Returns an HTML details block holding the headers and rows as a table."""
+    h = "".join(f"<th>{escape_html(translate_ui(x))}</th>" for x in headers)
+    b = "".join("<tr>" + "".join(f"<td>{escape_html(c)}</td>" for c in r) + "</tr>" for r in rows)
+    return f'<details class="tv"><summary>{translate_ui('table_view')}</summary><table><thead><tr>{h}</tr></thead><tbody>{b}</tbody></table></details>'
 
 
 # ---------- record charts ----------
 
 def info(key: str, title: str, inner: str) -> str:
     """An "i" button that opens a pop-up explaining a chart; keeps definitions out of the page flow."""
-    return (f'<button type="button" class="ib" popovertarget="info-{key}" aria-label="{esc(T("about"))}: {esc(title)}">i</button>'
-            f'<div popover id="info-{key}" class="infopop"><div class="ih"><b>{esc(title)}</b>'
-            f'<button type="button" class="ix" popovertarget="info-{key}" popovertargetaction="hide" aria-label="{esc(T("close"))}">×</button></div>{inner}</div>')
+    return (f'<button type="button" class="ib" popovertarget="info-{key}" aria-label="{escape_html(translate_ui("about"))}: {escape_html(title)}">i</button>'
+            f'<div popover id="info-{key}" class="infopop"><div class="ih"><b>{escape_html(title)}</b>'
+            f'<button type="button" class="ix" popovertarget="info-{key}" popovertargetaction="hide" aria-label="{escape_html(translate_ui("close"))}">×</button></div>{inner}</div>')
 
 
 def info_tier(domain_tiers: Mapping[str, str]) -> str:
-    dl = "".join(f'<dt>{esc(T("tier_names")[t])}</dt><dd>{esc(T("tier_defs")[t])}'
-                 + (f' {esc(T("tier_examples"))} {esc(domain_tiers[t])}' if t in domain_tiers else "") + "</dd>" for t in TIERS)
-    dl += f'<dt>{esc(T("not audited"))}</dt><dd>{esc(T("tier_none"))}</dd>'
-    return info("tier", T("info_tier_title"), f'<p>{esc(T("info_tier_intro"))}</p><dl>{dl}</dl><p>{esc(T("info_tier_outro"))}</p>')
+    """Returns the HTML info panel that explains the source tiers, with the examples for each domain's tier."""
+    dl = "".join(f'<dt>{escape_html(translate_ui("tier_names")[t])}</dt><dd>{escape_html(translate_ui("tier_defs")[t])}'
+                 + (f' {escape_html(translate_ui("tier_examples"))} {escape_html(domain_tiers[t])}' if t in domain_tiers else "") + "</dd>" for t in TIERS)
+    dl += f'<dt>{escape_html(translate_ui("not audited"))}</dt><dd>{escape_html(translate_ui("tier_none"))}</dd>'
+    return info("tier", translate_ui("info_tier_title"), f'<p>{escape_html(translate_ui("info_tier_intro"))}</p><dl>{dl}</dl><p>{escape_html(translate_ui("info_tier_outro"))}</p>')
 
 
 def info_audit() -> str:
-    dl = "".join(f'<dt>{esc(T(k))}</dt><dd>{esc(T("audit_defs")[k])}</dd>' for k in AUDIT)
-    return info("audit", T("audit_title"), f'<p>{esc(T("info_audit_intro"))}</p><dl>{dl}</dl><p>{esc(T("info_audit_outro"))}</p>')
+    """Returns the HTML info panel that explains the audit values."""
+    dl = "".join(f'<dt>{escape_html(translate_ui(k))}</dt><dd>{escape_html(translate_ui("audit_defs")[k])}</dd>' for k in AUDIT)
+    return info("audit", translate_ui("audit_title"), f'<p>{escape_html(translate_ui("info_audit_intro"))}</p><dl>{dl}</dl><p>{escape_html(translate_ui("info_audit_outro"))}</p>')
 
 
 def info_claims() -> str:
-    dl = "".join(f"<dt>{esc(k)}</dt><dd>{esc(v)}</dd>" for k, v in T("claim_defs"))
-    return info("claims", T("info_claims_title"), f'<p>{esc(T("info_claims_intro"))}</p><dl>{dl}</dl>')
+    """Returns the HTML info panel that explains the claim types."""
+    dl = "".join(f"<dt>{escape_html(k)}</dt><dd>{escape_html(v)}</dd>" for k, v in translate_ui("claim_defs"))
+    return info("claims", translate_ui("info_claims_title"), f'<p>{escape_html(translate_ui("info_claims_intro"))}</p><dl>{dl}</dl>')
 
 
 def record_charts(ev: Mapping[str, Evidence], claims: Mapping[str, Claim], concessions: Mapping[str, int], cruxes: Sequence[Crux],
@@ -540,7 +557,7 @@ def record_charts(ev: Mapping[str, Evidence], claims: Mapping[str, Claim], conce
     """The glance tab's charts; reqs is the list of unmet Evidence Requests, or None when there is no state file."""
     tier_col = {"A": "var(--seq-a)", "B": "var(--seq-b)", "C": "var(--seq-c)", "D": "var(--seq-d)", "not audited": "var(--none)"}
     audit_col = {"passed": "var(--good)", "partial": "var(--warning)", "failed": "var(--critical)", "not audited": "var(--none)"}
-    side_name = {s: T(s) for s in SIDES}
+    side_name = {s: translate_ui(s) for s in SIDES}
     tiers: dict[str, dict[str, int]] = {s: {} for s in SIDES}
     audits: dict[str, dict[str, int]] = {s: {} for s in SIDES}
     for e in ev.values():
@@ -550,14 +567,14 @@ def record_charts(ev: Mapping[str, Evidence], claims: Mapping[str, Claim], conce
         tiers[e["side"]][t] = tiers[e["side"]].get(t, 0) + 1
         audits[e["side"]][e["audit"]] = audits[e["side"]].get(e["audit"], 0) + 1
     tkeys = list(TIERS) + ["not audited"]
-    out = [f'<section class="glance" id="record"><h2>{esc(T("nav_record"))}</h2>',
-           f'<p class="lede">{esc(T("record_lede"))}</p>',
-           f'<div class="grid2"><figure><figcaption><b>{esc(T("tier_title"))}{info_tier(domain_tiers)}</b><span>{esc(T("tier_sub"))}</span></figcaption>',
-           stacked_rows([(side_name[s], tiers[s]) for s in SIDES], tkeys, tier_col, T("items")),
+    out = [f'<section class="glance" id="record"><h2>{escape_html(translate_ui("nav_record"))}</h2>',
+           f'<p class="lede">{escape_html(translate_ui("record_lede"))}</p>',
+           f'<div class="grid2"><figure><figcaption><b>{escape_html(translate_ui("tier_title"))}{info_tier(domain_tiers)}</b><span>{escape_html(translate_ui("tier_sub"))}</span></figcaption>',
+           stacked_rows([(side_name[s], tiers[s]) for s in SIDES], tkeys, tier_col, translate_ui("items")),
            legend([(k, tier_col[k]) for k in tkeys]),
            table(["Side"] + tkeys, [[side_name[s]] + [tiers[s].get(k, 0) for k in tkeys] for s in SIDES]),
-           f'</figure><figure><figcaption><b>{esc(T("audit_title"))}{info_audit()}</b><span>{esc(T("audit_sub"))}</span></figcaption>',
-           stacked_rows([(side_name[s], audits[s]) for s in SIDES], AUDIT, audit_col, T("items")),
+           f'</figure><figure><figcaption><b>{escape_html(translate_ui("audit_title"))}{info_audit()}</b><span>{escape_html(translate_ui("audit_sub"))}</span></figcaption>',
+           stacked_rows([(side_name[s], audits[s]) for s in SIDES], AUDIT, audit_col, translate_ui("items")),
            legend([(k, audit_col[k]) for k in AUDIT]),
            table(["Side"] + list(AUDIT), [[side_name[s]] + [audits[s].get(k, 0) for k in AUDIT] for s in SIDES]),
            "</figure></div>"]
@@ -570,20 +587,20 @@ def record_charts(ev: Mapping[str, Evidence], claims: Mapping[str, Claim], conce
                      concessions[s], sum(c["pending"] for c in cs)))
     out.append('<div class="tiles">')
     for i, (name, n, by_type, conc, pend) in enumerate(rows):
-        bt = " · ".join(f"{v} {T(k)}" for k, v in by_type.items())
-        out.append(f'<div class="tile"><span class="tl">{name}{info_claims() if i == 0 else ""}</span><span class="tv2">{n}<small> {T("claims_word")}</small></span>'
-                   f'<span class="ts">{bt}</span><span class="ts">{conc} {T("concessions")} · {pend} {T("pending")}</span></div>')
+        bt = " · ".join(f"{v} {translate_ui(k)}" for k, v in by_type.items())
+        out.append(f'<div class="tile"><span class="tl">{name}{info_claims() if i == 0 else ""}</span><span class="tv2">{n}<small> {translate_ui("claims_word")}</small></span>'
+                   f'<span class="ts">{bt}</span><span class="ts">{conc} {translate_ui("concessions")} · {pend} {translate_ui("pending")}</span></div>')
     out.append("</div>")
     # crux map
     if cruxes:
         st_col = {"settled": "var(--st-settled)", "leaning Pro": "var(--pro)", "leaning Con": "var(--con)", "unsettled": "var(--st-open)"}
-        out.append(f'<figure class="wide"><figcaption><b>{esc(T("crux_title"))}</b><span>{esc(T("crux_sub"))}</span></figcaption>'
-                   '<table class="cruxmap"><thead><tr>' + "".join(f"<th>{esc(c)}</th>" for c in T("crux_cols")) + '</tr></thead><tbody>')
+        out.append(f'<figure class="wide"><figcaption><b>{escape_html(translate_ui("crux_title"))}</b><span>{escape_html(translate_ui("crux_sub"))}</span></figcaption>'
+                   '<table class="cruxmap"><thead><tr>' + "".join(f"<th>{escape_html(c)}</th>" for c in translate_ui("crux_cols")) + '</tr></thead><tbody>')
         for c in cruxes:
-            chips = "".join(f'<i class="chip" style="--c:{st_col[s]}" data-tip="{esc(T(s))}" tabindex="0"></i>' for s in c["factual"]) or f'<span class="muted">{T("none")}</span>'
+            chips = "".join(f'<i class="chip" style="--c:{st_col[s]}" data-tip="{escape_html(translate_ui(s))}" tabindex="0"></i>' for s in c["factual"]) or f'<span class="muted">{translate_ui("none")}</span>'
             anchor = "dim-" + re.sub(r"[^a-z0-9]+", "-", c["dim"].lower()).strip("-")
-            vchips = f'<i class="vchip" data-tip="{esc(T("value question"))}" tabindex="0"></i>' * c["value"] or f'<span class="muted">{T("none")}</span>'
-            out.append(f'<tr><td><a href="#{anchor}">{esc(c["dim"])}</a></td><td class="num">{c["settled"]}</td><td>{chips}</td>'
+            vchips = f'<i class="vchip" data-tip="{escape_html(translate_ui("value question"))}" tabindex="0"></i>' * c["value"] or f'<span class="muted">{translate_ui("none")}</span>'
+            out.append(f'<tr><td><a href="#{anchor}">{escape_html(c["dim"])}</a></td><td class="num">{c["settled"]}</td><td>{chips}</td>'
                        f'<td>{vchips}</td></tr>')
         out.append("</tbody></table>" + legend([(k, st_col[k]) for k in STATUS] + [("value question", "var(--value)")]) + "</figure>")
     if reqs is not None:
@@ -594,19 +611,19 @@ def record_charts(ev: Mapping[str, Evidence], claims: Mapping[str, Claim], conce
 
 def requests_html(reqs: Sequence[Request]) -> str:
     """One card per unmet Evidence Request; the text is shown as the state file has it."""
-    head = (f'<figure class="wide" id="requests"><figcaption><b>{esc(T("req_title"))}</b>'
-            f'<span>{esc(T("req_sub"))}</span></figcaption>')
+    head = (f'<figure class="wide" id="requests"><figcaption><b>{escape_html(translate_ui("req_title"))}</b>'
+            f'<span>{escape_html(translate_ui("req_sub"))}</span></figcaption>')
     if not reqs:
-        return head + f'<p class="muted">{esc(T("req_none"))}</p></figure>'
+        return head + f'<p class="muted">{escape_html(translate_ui("req_none"))}</p></figure>'
     st_col = {"open": "var(--critical)", "unavailable": "var(--muted)", "partial": "var(--warning)"}
     cards = []
     for r in reqs:
-        base = next((k for k in T("req_priority") if r["priority"].lower().startswith(k)), "")
-        prio = (T("req_priority")[base] + r["priority"][len(base):]) if base else r["priority"]
-        fields = "".join(f'<dt>{esc(T("req_fields")[k])}</dt><dd>{esc(r[k])}</dd>' for k in T("req_fields") if r[k])
-        cards.append(f'<div class="req" style="--c:{st_col[r["status"]]}"><div class="rh"><b>{esc(" + ".join(r["ids"]))}</b>'
-                     f'<span class="rs">{esc(T("req_status")[r["status"]])}</span>'
-                     + (f'<span class="rp">{esc(prio)}</span>' if prio else "") + f'</div><dl>{fields}</dl></div>')
+        base = next((k for k in translate_ui("req_priority") if r["priority"].lower().startswith(k)), "")
+        prio = (translate_ui("req_priority")[base] + r["priority"][len(base):]) if base else r["priority"]
+        fields = "".join(f'<dt>{escape_html(translate_ui("req_fields")[k])}</dt><dd>{escape_html(r[k])}</dd>' for k in translate_ui("req_fields") if r[k])
+        cards.append(f'<div class="req" style="--c:{st_col[r["status"]]}"><div class="rh"><b>{escape_html(" + ".join(r["ids"]))}</b>'
+                     f'<span class="rs">{escape_html(translate_ui("req_status")[r["status"]])}</span>'
+                     + (f'<span class="rp">{escape_html(prio)}</span>' if prio else "") + f'</div><dl>{fields}</dl></div>')
     return head + "".join(cards) + "</figure>"
 
 
@@ -616,6 +633,7 @@ SERIES = [f"var(--s{i})" for i in range(1, 9)]
 
 
 def ev_ids(x: str | list[str] | None) -> list[str]:
+    """Returns the Evidence IDs as a list: a list as given, a single ID wrapped, or an empty list for none."""
     return x if isinstance(x, list) else ([x] if x else [])
 
 
@@ -626,6 +644,7 @@ def fig_ids(f: Figure) -> set[str]:
 
 
 def check_figure(f: Figure, ev: Mapping[str, Evidence]) -> bool:
+    """Returns whether a figure is valid, recording a problem for each fault found: missing fields, a wrong type, or series and Evidence entries that do not match."""
     fid = f.get("id", "?")
     ok = True
     for k in ("id", "title", "type", "series"):
@@ -746,6 +765,7 @@ def check_caption(f: Figure, ev: Mapping[str, Evidence]) -> None:
 
 
 def bar_chart(f: Figure) -> str:
+    """Returns the SVG of a bar chart figure."""
     cats, series = f["categories"], f["series"]
     vals = [v for s in series for v in s["values"] if v is not None]
     hi = max(vals + [0])
@@ -760,18 +780,18 @@ def bar_chart(f: Figure) -> str:
     gh = ns * bh + (ns - 1) * bgap
     H = top + len(cats) * (gh + ggap) + 24
     X = lambda v: lw + plot * (v - lo) / (hi - lo)  # noqa: E731
-    out = [f'<svg viewBox="0 0 {W} {H}" role="img" class="chart" aria-label="{esc(f["title"])}">']
+    out = [f'<svg viewBox="0 0 {W} {H}" role="img" class="chart" aria-label="{escape_html(f["title"])}">']
     for t in ticks:
         out.append(f'<line x1="{X(t):.1f}" x2="{X(t):.1f}" y1="{top}" y2="{H - 22}" class="grid"/>'
                    f'<text x="{X(t):.1f}" y="{H - 6}" class="tick" text-anchor="middle">{fmt(t)}</text>')
     for ci, cat in enumerate(cats):
         y0 = top + ci * (gh + ggap)
-        out.append(f'<text x="{lw - 8}" y="{y0 + gh / 2 + 4}" class="lab" text-anchor="end">{esc(cat)}</text>')
+        out.append(f'<text x="{lw - 8}" y="{y0 + gh / 2 + 4}" class="lab" text-anchor="end">{escape_html(cat)}</text>')
         for si, s in enumerate(series):
             v = s["values"][ci]
             y = y0 + si * (bh + bgap)
             if v is None:
-                out.append(f'<text x="{X(0) + 4:.1f}" y="{y + bh / 2 + 4}" class="tick">{T("no_figure")}</text>')
+                out.append(f'<text x="{X(0) + 4:.1f}" y="{y + bh / 2 + 4}" class="tick">{translate_ui("no_figure")}</text>')
                 continue
             x0, x1 = sorted((X(0), X(v)))
             w = max(x1 - x0, 1)
@@ -783,17 +803,18 @@ def bar_chart(f: Figure) -> str:
                 d = f"M{x1:.1f},{y}h-{w - r:.1f}a{r},{r} 0 0 0 -{r},{r}v{bh - 2 * r}a{r},{r} 0 0 0 {r},{r}h{w - r:.1f}z"
             ids = ", ".join(ev_ids(s["evidence"][ci]))
             tip = f"{cat}{' · ' + s['name'] if ns > 1 else ''}: {fmt_full(v)} {f.get('unit', '')} — {ids}"
-            out.append(f'<path d="{d}" fill="{SERIES[si % 8]}" data-tip="{esc(tip)}" data-ev="{esc(ids)}" tabindex="0"/>')
+            out.append(f'<path d="{d}" fill="{SERIES[si % 8]}" data-tip="{escape_html(tip)}" data-ev="{escape_html(ids)}" tabindex="0"/>')
             tx = (x1 + 6) if v >= 0 else (x0 - 6)
             out.append(f'<text x="{tx:.1f}" y="{y + bh / 2 + 4}" class="val" text-anchor="{"start" if v >= 0 else "end"}">{fmt_full(v)}</text>')
     out.append(f'<line x1="{X(0):.1f}" x2="{X(0):.1f}" y1="{top}" y2="{H - 22}" class="axis"/></svg>')
     leg = legend([(s["name"], SERIES[i % 8]) for i, s in enumerate(series)]) if ns > 1 else ""
-    tv = table(["Category"] + [s["name"] + T("evidence_col") for s in series],
+    tv = table(["Category"] + [s["name"] + translate_ui("evidence_col") for s in series],
                [[c] + [f"{fmt_full(s['values'][i])} ({', '.join(ev_ids(s['evidence'][i]))})" for s in series] for i, c in enumerate(cats)])
     return "".join(out) + leg + tv
 
 
 def line_chart(f: Figure) -> str:
+    """Returns the SVG of a line chart figure."""
     series = f["series"]
     xs = [p[0] for s in series for p in s["points"]]
     ys = [p[1] for s in series for p in s["points"]]
@@ -802,7 +823,7 @@ def line_chart(f: Figure) -> str:
     r = 24 + 7 * max(len(s["name"]) for s in series) if len(series) <= 4 else 24
     X = lambda v: left + (W - left - r) * (v - xt[0]) / (xt[-1] - xt[0])  # noqa: E731
     Y = lambda v: t + (H - t - b) * (1 - (v - yt[0]) / (yt[-1] - yt[0]))  # noqa: E731
-    out = [f'<svg viewBox="0 0 {W} {H}" role="img" class="chart" aria-label="{esc(f["title"])}">']
+    out = [f'<svg viewBox="0 0 {W} {H}" role="img" class="chart" aria-label="{escape_html(f["title"])}">']
     for v in yt:
         out.append(f'<line x1="{left}" x2="{W - r}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" class="grid"/>'
                    f'<text x="{left - 6}" y="{Y(v) + 4:.1f}" class="tick" text-anchor="end">{fmt(v)}</text>')
@@ -810,9 +831,9 @@ def line_chart(f: Figure) -> str:
         out.append(f'<text x="{X(v):.1f}" y="{H - b + 16}" class="tick" text-anchor="middle">{fmt(v)}</text>')
     out.append(f'<line x1="{left}" x2="{W - r}" y1="{Y(yt[0]):.1f}" y2="{Y(yt[0]):.1f}" class="axis"/>')
     if f.get("x_label"):
-        out.append(f'<text x="{(left + W - r) / 2}" y="{H - 6}" class="tick" text-anchor="middle">{esc(f["x_label"])}</text>')
+        out.append(f'<text x="{(left + W - r) / 2}" y="{H - 6}" class="tick" text-anchor="middle">{escape_html(f["x_label"])}</text>')
     if f.get("y_label"):
-        out.append(f'<text x="{left}" y="{t - 0}" class="tick" dy="-0" transform="translate(-44 {H / 2}) rotate(-90 {left} {t})" text-anchor="middle">{esc(f["y_label"])}</text>')
+        out.append(f'<text x="{left}" y="{t - 0}" class="tick" dy="-0" transform="translate(-44 {H / 2}) rotate(-90 {left} {t})" text-anchor="middle">{escape_html(f["y_label"])}</text>')
     ends = []
     for si, s in enumerate(series):
         pts = sorted(s["points"])
@@ -827,7 +848,7 @@ def line_chart(f: Figure) -> str:
         for x, y in pts:
             tip = f"{s['name']} · {f.get('x_label', 'x')} {fmt_full(x)}: {fmt_full(y)} {f.get('unit', '')} — {ids}"
             out.append(f'<circle cx="{X(x):.1f}" cy="{Y(y):.1f}" r="4" fill="{col}" class="dot"/>'
-                       f'<circle cx="{X(x):.1f}" cy="{Y(y):.1f}" r="11" fill="transparent" data-tip="{esc(tip)}" data-ev="{esc(ids)}" tabindex="0"/>')
+                       f'<circle cx="{X(x):.1f}" cy="{Y(y):.1f}" r="11" fill="transparent" data-tip="{escape_html(tip)}" data-ev="{escape_html(ids)}" tabindex="0"/>')
         ends.append([Y(pts[-1][1]), X(pts[-1][0]), s["name"], col])
     if len(series) <= 4:  # direct end labels with leader lines, spread to avoid collisions
         ends.sort()
@@ -836,7 +857,7 @@ def line_chart(f: Figure) -> str:
         for yl, xe, name, _col in ends:
             ye = Y([p for s in series if s["name"] == name for p in sorted(s["points"])][-1][1])
             out.append(f'<line x1="{xe + 6:.1f}" y1="{ye:.1f}" x2="{W - r + 8}" y2="{yl:.1f}" class="leader"/>'
-                       f'<text x="{W - r + 12}" y="{yl + 4:.1f}" class="lab">{esc(name)}</text>')
+                       f'<text x="{W - r + 12}" y="{yl + 4:.1f}" class="lab">{escape_html(name)}</text>')
     out.append("</svg>")
     leg = legend([(s["name"], SERIES[i % 8]) for i, s in enumerate(series)]) if len(series) > 1 else ""
     rows = [[s["name"], fmt_full(x), fmt_full(y), ", ".join(ev_ids(s.get("evidence")))] for s in series for x, y in sorted(s["points"])]
@@ -844,14 +865,15 @@ def line_chart(f: Figure) -> str:
 
 
 def figure_html(f: Figure, ev: Mapping[str, Evidence]) -> str:
+    """Returns the HTML of a figure: its chart, caption, unit, note and the Evidence it cites."""
     body = bar_chart(f) if f["type"] == "bar" else line_chart(f)
     body = re.sub(r"(<svg.*?</svg>)", r'<div class="cw">\1</div>', body, count=1, flags=re.S)
     ids = sorted(fig_ids(f))
-    src = ", ".join(f'<a href="{EVDIR}/{i}.md" data-ev="{i}">{i}</a>' + (f' <span class="flag">{T(ev[i]["audit"])}</span>' if i in ev and ev[i]["audit"] != "passed" else "") for i in ids)
-    unit = f' <span class="unit">{esc(f["unit"])}</span>' if f.get("unit") else ""
-    note = f'<p class="note">{esc(f["note"])}</p>' if f.get("note") else ""
-    return (f'<figure class="fig" id="fig-{esc(f["id"])}"><figcaption><b>{esc(f["title"])}</b>{unit}'
-            f'<span>{esc(f.get("caption", ""))}</span></figcaption>{body}{note}<p class="src">{T("evidence_label")}: {src}</p></figure>')
+    src = ", ".join(f'<a href="{EVDIR}/{i}.md" data-ev="{i}">{i}</a>' + (f' <span class="flag">{translate_ui(ev[i]["audit"])}</span>' if i in ev and ev[i]["audit"] != "passed" else "") for i in ids)
+    unit = f' <span class="unit">{escape_html(f["unit"])}</span>' if f.get("unit") else ""
+    note = f'<p class="note">{escape_html(f["note"])}</p>' if f.get("note") else ""
+    return (f'<figure class="fig" id="fig-{escape_html(f["id"])}"><figcaption><b>{escape_html(f["title"])}</b>{unit}'
+            f'<span>{escape_html(f.get("caption", ""))}</span></figcaption>{body}{note}<p class="src">{translate_ui("evidence_label")}: {src}</p></figure>')
 
 
 # ---------- page ----------
@@ -960,13 +982,13 @@ document.addEventListener('mousemove',e=>{const el=e.target.closest('[data-tip]'
 document.addEventListener('focusin',e=>{const el=e.target.closest('[data-tip]');if(el){const r=el.getBoundingClientRect();showTip(el,r.right,r.top);}});
 document.addEventListener('focusout',()=>tip.style.display='none');
 const dlg=document.getElementById('evdlg');
-function esc(s){return (s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function escape_html(s){return (s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function openEv(id){const e=EV[id];if(!e)return false;
- const q=e.quote?`<div class="lang">${L.quote}</div><blockquote>${esc(e.quote).replace(/\\n/g,'<br>')}</blockquote>`:'';
- const t=e.translation?`<div class="lang">${L.translation}</div><blockquote>${esc(e.translation).replace(/\\n/g,'<br>')}</blockquote>`:'';
- const row=(k,v)=>v?`<dt>${k}</dt><dd>${esc(v)}</dd>`:'';
- dlg.innerHTML=`<button onclick="this.closest('dialog').close()">${L.close}</button><h4>${esc(id)}: ${esc(e.title)}</h4>
- <div class="m">${esc(e.publisher)}${e.published?' · '+esc(e.published):''}${e.url?` · <a href="${esc(e.url)}" target="_blank" rel="noopener">${L.source}</a>`:''}${e.archive_url?` · <a href="${esc(e.archive_url)}" target="_blank" rel="noopener">${L.archived}</a>`:''} · <a href="${esc(L.evdir)}/${esc(id)}.md">${L.file}</a></div>${q}${t}
+ const q=e.quote?`<div class="lang">${L.quote}</div><blockquote>${escape_html(e.quote).replace(/\\n/g,'<br>')}</blockquote>`:'';
+ const t=e.translation?`<div class="lang">${L.translation}</div><blockquote>${escape_html(e.translation).replace(/\\n/g,'<br>')}</blockquote>`:'';
+ const row=(k,v)=>v?`<dt>${k}</dt><dd>${escape_html(v)}</dd>`:'';
+ dlg.innerHTML=`<button onclick="this.closest('dialog').close()">${L.close}</button><h4>${escape_html(id)}: ${escape_html(e.title)}</h4>
+ <div class="m">${escape_html(e.publisher)}${e.published?' · '+escape_html(e.published):''}${e.url?` · <a href="${escape_html(e.url)}" target="_blank" rel="noopener">${L.source}</a>`:''}${e.archive_url?` · <a href="${escape_html(e.archive_url)}" target="_blank" rel="noopener">${L.archived}</a>`:''} · <a href="${escape_html(L.evdir)}/${escape_html(id)}.md">${L.file}</a></div>${q}${t}
  <dl>${row(L.audit,L.results[e.audit]||e.audit)}${row(L.tier,e.tier)}${row(L.found,e.found)}${row(L.supports,e.supports)}${row(L.cherry,e.cherry)}${row(L.funder,e.funder)}${row(L.notes,e.notes)}</dl>`;
  dlg.showModal();return true;}
 document.addEventListener('click',e=>{const a=e.target.closest('[data-ev]');if(!a)return;const id=a.dataset.ev.split(',')[0].trim();
@@ -1010,6 +1032,7 @@ if(keys.includes(location.hash.slice(1)))scrollTo(0,0);  // undo the browser's j
 
 def link_ids(md: str) -> str:
     # bare IDs become links; already-linked IDs ([E-…](../agent/evidence/E-….md)) are left alone
+    """Returns the Markdown with each bare Evidence ID turned into a link to its file."""
     return re.sub(rf"(?<![\[/\w-])({EID})(?![\]\w-])", lambda m: f"[{m.group(1)}]({EVDIR}/{m.group(1)}.md)", md)
 
 
@@ -1040,6 +1063,7 @@ def _dimension_cards(m: re.Match[str], nav: str) -> str:
 
 
 def render_body(report_md: str, figures_by_dim: dict[str, list[str]]) -> str:
+    """Returns the report Markdown rendered to the HTML body, with its figures placed in their dimensions."""
     md = re.sub(r"^# .*\n", "", report_md, count=1)  # title goes in the header
     # the preamble before section 1 (date and mode line, translation note, disclaimer) is left out:
     # the page header carries the disclaimer, and a date like "17. 11. 2026" would render as a list
@@ -1050,9 +1074,9 @@ def render_body(report_md: str, figures_by_dim: dict[str, list[str]]) -> str:
     body = markdown.markdown(md, extensions=["tables", "sane_lists"])
     # Evidence links, however the Report wrote the path (evidence/… or ../agent/evidence/…), point at EVDIR
     body = re.sub(rf'<a href="(?:[\w.%-]+/)*evidence/({EID})\.md">', lambda m: f'<a class="ev" href="{EVDIR}/{m.group(1)}.md" data-ev="{m.group(1)}">', body)
-    body = re.sub(STATUS_MARK, lambda m: f'<span class="status">{esc(T(STATUS_WORDS[m.group(1)]))}</span>', body)
+    body = re.sub(STATUS_MARK, lambda m: f'<span class="status">{escape_html(translate_ui(STATUS_WORDS[m.group(1)]))}</span>', body)
     # only block labels ("**Settled**:"); a label word in running text (old Methodology bullets) is left as written
-    body = re.sub(rf"<strong>({LABEL_RE})</strong>(?: \([^)]*\))?(?=:)", lambda m: f"<strong>{esc(T('label_' + LABEL_WORDS[m.group(1)]))}</strong>", body)
+    body = re.sub(rf"<strong>({LABEL_RE})</strong>(?: \([^)]*\))?(?=:)", lambda m: f"<strong>{escape_html(translate_ui('label_' + LABEL_WORDS[m.group(1)]))}</strong>", body)
 
     # section 2: a paragraph between a Dimension heading and its first label is its lead paragraph,
     # styled as a lede, with the Dimension's figures after it
@@ -1067,27 +1091,27 @@ def render_body(report_md: str, figures_by_dim: dict[str, list[str]]) -> str:
         # a link in a heading would nest inside the jump link, so the jump list keeps only its text
         text: Callable[[str], str] = lambda h: re.sub(r"</?a\b[^>]*>", "", h)  # noqa: E731
         jump = "".join(f'<li><a href="#{a}"><span class="dnum">{n}</span> {text(h)}</a></li>' for a, n, h in dims)
-        nav = f'<nav class="dimjump" aria-label="{esc(T("dim_jump"))}"><ol>{jump}</ol></nav>'
+        nav = f'<nav class="dimjump" aria-label="{escape_html(translate_ui("dim_jump"))}"><ol>{jump}</ol></nav>'
         body = sec2_re.sub(lambda m: _dimension_cards(m, nav), body, count=1)
-    body = re.sub(rf"<h2>((?:\d+\. )?{re.escape(T('method_word'))}\b)", r'<h2 id="methodology">\1', body, count=1)
+    body = re.sub(rf"<h2>((?:\d+\. )?{re.escape(translate_ui('method_word'))}\b)", r'<h2 id="methodology">\1', body, count=1)
     return body
 
 
 def confrontation_html(text: str, ev: Mapping[str, Evidence]) -> str:
     """The Confrontation tab: per Dimension, the turns as chat bubbles, Pro on the left and Con on the right.
     Evidence that did not pass the Audit carries a badge whose tooltip is the Auditor's Result."""
-    out = [f'<section id="confrontation"><h2>{esc(T("nav_confrontation"))}</h2><div class="notice">{esc(T("confrontation_note"))}</div>']
+    out = [f'<section id="confrontation"><h2>{escape_html(translate_ui("nav_confrontation"))}</h2><div class="notice">{escape_html(translate_ui("confrontation_note"))}</div>']
     for sec in parse_confrontation(text):
         anchor = "conf-" + re.sub(r"[^a-z0-9]+", "-", sec["dim"].lower()).strip("-")
-        out.append(f'<h3 id="{anchor}">{esc(sec["dim"])}</h3><div class="conv">')
+        out.append(f'<h3 id="{anchor}">{escape_html(sec["dim"])}</h3><div class="conv">')
         for t in sec["turns"]:
             body = markdown.markdown(link_ids(t["text"]))
             body = re.sub(rf'<a href="(?:[\w.%-]+/)*evidence/({EID})\.md">(.*?)</a>', lambda m: (
                 f'<a class="ev" href="{EVDIR}/{m.group(1)}.md" data-ev="{m.group(1)}">{m.group(2)}</a>'
-                + (f'<span class="flag" data-tip="{esc(ev[m.group(1)]["result"] or T(ev[m.group(1)]["audit"]))}" tabindex="0">{esc(T(ev[m.group(1)]["audit"]))}</span>'
+                + (f'<span class="flag" data-tip="{escape_html(ev[m.group(1)]["result"] or translate_ui(ev[m.group(1)]["audit"]))}" tabindex="0">{escape_html(translate_ui(ev[m.group(1)]["audit"]))}</span>'
                    if m.group(1) in ev and ev[m.group(1)]["audit"] != "passed" else "")), body)
-            ids = ", ".join(t["shown"]) + (f' · {esc(T("not_shown"))}: {", ".join(t["hidden"])}' if t["hidden"] else "")
-            out.append(f'<div class="turn {t["side"].lower()}"><div class="who">{esc(t["label"])}</div>'
+            ids = ", ".join(t["shown"]) + (f' · {escape_html(translate_ui("not_shown"))}: {", ".join(t["hidden"])}' if t["hidden"] else "")
+            out.append(f'<div class="turn {t["side"].lower()}"><div class="who">{escape_html(t["label"])}</div>'
                        f'<div class="bubble">{body}</div><div class="ids">{ids}</div></div>')
         out.append("</div>")
     out.append("</section>")
@@ -1105,6 +1129,7 @@ def layout(p: Path) -> tuple[Path, Path]:
 
 
 def main() -> None:
+    """Builds the HTML report for a debate folder from the command line arguments, or the Short Report with `--short`."""
     global UI, EVDIR
     args = sys.argv[1:]
     if "--short" in args:  # the Short Report has its own builder
@@ -1173,11 +1198,11 @@ def main() -> None:
     title = title_m.group(1) if title_m else "Debate Report"
     cited = set(re.findall(EID, body + confrontation)) | {i for f in figs for i in fig_ids(f)}
     evdata = {i: {k: v for k, v in ev[i].items() if k not in ("id", "side", "kind", "numbers", "calc_result")} for i in sorted(cited) if i in ev}
-    key = (f'<section id="figures"><h2>{esc(T("nav_figures"))}</h2><p class="lede">{esc(T("figures_lede"))}</p>'
+    key = (f'<section id="figures"><h2>{escape_html(translate_ui("nav_figures"))}</h2><p class="lede">{escape_html(translate_ui("figures_lede"))}</p>'
            + "".join(general) + "</section>") if general else ""
     # the heading is the Report's own (neutral) title; the Motion is shown below it, labelled
     heading = re.sub(r"^(?:Debate Report|Poročilo o razpravi): ", "", title)
-    mline = f'<p class="motion"><span>{esc(T("motion_label"))}</span> {esc(motion)}</p>' if motion else ""
+    mline = f'<p class="motion"><span>{escape_html(translate_ui("motion_label"))}</span> {escape_html(motion)}</p>' if motion else ""
     # Methodology gets its own tab; report.md keeps it in place. Everything from its heading on is taken,
     # since the methodology template puts it last (section 8).
     cut = body.find('<h2 id="methodology">')
@@ -1185,21 +1210,21 @@ def main() -> None:
     # Tabs in order: (key = URL hash and the id of an element in the panel, label key, panel content).
     # A tab with no content is not shown; a later tab is one more entry here.
     tabs = [(k, label, content) for k, label, content in [
-        ("report", "nav_report", f'<article id="report"><h2>{esc(T("nav_report"))}</h2>{body}</article>'),
+        ("report", "nav_report", f'<article id="report"><h2>{escape_html(translate_ui("nav_report"))}</h2>{body}</article>'),
         ("record", "nav_record", record_charts(ev, claims, concessions, cruxes, domain_tiers, reqs=reqs) + key),
         ("confrontation", "nav_confrontation", confrontation),
         ("methodology", "nav_method", f'<article class="method">{method}</article>' if method else ""),
     ] if content]
     # each tab's content must keep an element with id=key: the link is the jump-menu target without JavaScript
-    nav = "".join(f'<a href="#{k}">{esc(T(label))}</a>'
-                  + (f'<a class="jump" href="#figures">{esc(T("nav_figures"))}</a>' if k == "record" and general else "")
+    nav = "".join(f'<a href="#{k}">{escape_html(translate_ui(label))}</a>'
+                  + (f'<a class="jump" href="#figures">{escape_html(translate_ui("nav_figures"))}</a>' if k == "record" and general else "")
                   for k, label, _ in tabs)
     panels = "\n".join(f'<div class="panel" id="panel-{k}">{content}</div>' for k, _, content in tabs)
-    ui = dict(T("dlg"), results={k: T(k) for k in AUDIT}, evdir=EVDIR)
+    ui = dict(translate_ui("dlg"), results={k: translate_ui(k) for k in AUDIT}, evdir=EVDIR)
     page = f"""<!doctype html><html lang="{UI['lang']}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{esc(heading[:100])}</title><style>{CSS}</style></head><body><main>
-<header class="top"><div class="kicker">{esc(T("kicker"))}</div><h1>{esc(heading)}</h1>{mline}
-<div class="notice">{esc(T("notice"))}</div>
+<title>{escape_html(heading[:100])}</title><style>{CSS}</style></head><body><main>
+<header class="top"><div class="kicker">{escape_html(translate_ui("kicker"))}</div><h1>{escape_html(heading)}</h1>{mline}
+<div class="notice">{escape_html(translate_ui("notice"))}</div>
 <nav class="toc">{nav}</nav></header>
 {panels}
 </main><div id="tip" role="tooltip"></div><dialog id="evdlg"></dialog>

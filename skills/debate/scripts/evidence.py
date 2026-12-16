@@ -208,6 +208,7 @@ def to_paragraphs(raw: bytes, content_type: str, workdir: Path | str) -> tuple[l
 
 
 def cache_name(url: str) -> str:
+    """Returns a file-name stem for a URL: a readable slug of the address plus a short hash, so each URL caches to its own file."""
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", re.sub(r"^https?://(www\.)?", "", url)).strip("-")[:60]
     return f"{slug}-{hashlib.sha1(url.encode()).hexdigest()[:8]}"
 
@@ -228,6 +229,7 @@ def _render(url: str) -> tuple[bytes, str, Meta]:
 
 def fetch_to_cache(folder: Path | str, url: str, *, refresh: bool = False, render: bool = False,
                    archive: bool = False) -> tuple[Path, Meta]:
+    """Downloads a URL into the debate's web cache and returns the cached text path and its metadata; a cached copy is reused unless `refresh` is set."""
     if render and archive:
         raise ValueError("--render and --archive don't combine: the archive keeps what the site served")
     web = Path(folder) / "evidence" / "files" / "web"
@@ -328,6 +330,7 @@ def _is_web_page(folder: Path | str, meta_file: Path | str, meta: Mapping[str, A
 
 
 def load_lines(path: Path | str) -> tuple[Path, list[str]]:
+    """Returns the path actually read and its paragraphs as a list of lines; a PDF is converted to a cached `.txt` first."""
     path = Path(path)
     if path.suffix.lower() == ".pdf":
         cached = path.with_suffix(".txt")
@@ -345,7 +348,8 @@ _TRANS = str.maketrans({"„": '"', "“": '"', "”": '"', "«": '"', "»": '"'
                         "–": "-", "—": "-", "‑": "-", " ": " ", "­": ""})
 
 
-def norm(s: str, *, fold_accents: bool = False) -> str:
+def normalize_text(s: str, *, fold_accents: bool = False) -> str:
+    """Returns the text normalized for matching: Unicode-folded, case-folded, whitespace collapsed, and accents removed when `fold_accents` is set."""
     s = unicodedata.normalize("NFKC", s).translate(_TRANS).casefold()
     if fold_accents:
         s = "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c))
@@ -354,13 +358,13 @@ def norm(s: str, *, fold_accents: bool = False) -> str:
 
 def match_quality(quote: str, haystack_norm: str) -> Quality:
     """exact | partial | missing. Ellipses split the quote into segments checked separately."""
-    segs = [norm(x) for x in re.split(r"\[\s*(?:\.\.\.|…)\s*\]|…|\.\.\.", quote)]
+    segs = [normalize_text(x) for x in re.split(r"\[\s*(?:\.\.\.|…)\s*\]|…|\.\.\.", quote)]
     segs = [s for s in segs if len(s) > 3]
     if not segs:
         return "missing"
     if all(s in haystack_norm for s in segs):
         return "exact"
-    words = norm(quote).split()
+    words = normalize_text(quote).split()
     n = 6
     if len(words) < n:
         return "missing"
@@ -372,23 +376,25 @@ def match_quality(quote: str, haystack_norm: str) -> Quality:
 # ---------- subcommands ----------
 
 def print_hits(lines: Sequence[str], keywords: Sequence[str], max_hits: int) -> None:
+    """Prints the paragraphs that contain each keyword (up to `max_hits` per keyword), or the first lines when there are no keywords."""
     if not keywords:
         for i, ln in enumerate(lines[:15], 1):
             print(f"L{i}: {ln[:200]}")
         return
     for kw in keywords:
-        k = norm(kw, fold_accents=True)
-        hits = [i for i, ln in enumerate(lines, 1) if k in norm(ln, fold_accents=True)]
+        k = normalize_text(kw, fold_accents=True)
+        hits = [i for i, ln in enumerate(lines, 1) if k in normalize_text(ln, fold_accents=True)]
         print(f"== '{kw}': {len(hits)} paragraph(s)" + (f", first {max_hits} shown" if len(hits) > max_hits else ""))
         for i in hits[:max_hits]:
             ln = lines[i - 1]
-            pos = norm(ln, fold_accents=True).find(k)
+            pos = normalize_text(ln, fold_accents=True).find(k)
             start = max(0, pos - 110)
             snippet = ln[start:start + 260]
             print(f"L{i}: {'…' if start else ''}{snippet}{'…' if start + 260 < len(ln) else ''}")
 
 
 def cmd_fetch(a: argparse.Namespace) -> None:
+    """Runs the `fetch` command: downloads a URL into the cache, then prints keyword hits; exits with status 1 and a hint if the download fails."""
     try:
         txt, info = fetch_to_cache(a.folder, a.url, refresh=a.refresh, render=a.render, archive=a.archive)
     except Exception as e:  # noqa: BLE001 - report any failure as one line
@@ -409,15 +415,16 @@ def cmd_fetch(a: argparse.Namespace) -> None:
         print("note: very little text; if the page needs JavaScript, retry with --render.")
     print_hits(lines, a.keywords, a.max)
     if info.get("links"):
-        ks = [norm(k, fold_accents=True) for k in a.keywords]
+        ks = [normalize_text(k, fold_accents=True) for k in a.keywords]
         links = [link for link in info["links"]
-                 if DOC_LINK.search(link[1]) or any(k in norm(link[0] + " " + link[1], fold_accents=True) for k in ks)]
+                 if DOC_LINK.search(link[1]) or any(k in normalize_text(link[0] + " " + link[1], fold_accents=True) for k in ks)]
         print(f"== document links and links matching the keywords ({len(links)}{', first 25 shown' if len(links) > 25 else ''}); fetch one to read it:")
         for text, href in links[:25]:
             print(f"  {text[:80] or '(no text)'} -> {href}")
 
 
 def cmd_import(a: argparse.Namespace) -> None:
+    """Runs the `import` command: copies a user-supplied file into the debate's evidence cache as a searchable text source."""
     src = Path(a.file).resolve()
     if not src.is_file():
         sys.exit(f"{a.file}: no such file")
@@ -449,16 +456,17 @@ def work_dir(folder: Path | str) -> Path:
 
 
 def cmd_sources(a: argparse.Namespace) -> None:
+    """Runs the `sources` command: lists the cached sources, with keyword hit counts when keywords are given."""
     files = Path(a.folder) / "evidence" / "files"
-    ks = [norm(k, fold_accents=True) for k in a.keywords]
+    ks = [normalize_text(k, fold_accents=True) for k in a.keywords]
     rows = []
     for txt in sorted(files.rglob("*.txt")):
         meta = txt.with_suffix(".json")
         info = json.loads(meta.read_text(encoding="utf-8")) if meta.exists() else {}
         label = " ".join([txt.name, info.get("title", ""), info.get("url", "")])
-        body = norm(txt.read_text(encoding="utf-8", errors="replace"), fold_accents=True) if ks else ""
+        body = normalize_text(txt.read_text(encoding="utf-8", errors="replace"), fold_accents=True) if ks else ""
         hits = {k: body.count(k) for k in ks}
-        if ks and not (any(k in norm(label, fold_accents=True) for k in ks) or any(hits.values())):
+        if ks and not (any(k in normalize_text(label, fold_accents=True) for k in ks) or any(hits.values())):
             continue
         rows.append((txt, info, hits))
     print(f"{len(rows)} cached source(s){' matching ' + ', '.join(a.keywords) if ks else ''}:")
@@ -525,6 +533,7 @@ def _px_rows(raw: bytes, ctype: str) -> list[str]:
 
 def px_fetch_to_cache(folder: Path | str, url: str, query: list[dict[str, Any]],
                       *, refresh: bool = False) -> tuple[Path, Meta]:
+    """Queries a PxWeb table and returns the cached CSV text path and its metadata; a cached copy is reused unless `refresh` is set."""
     body = {"query": query, "response": {"format": "csv"}}
     web = Path(folder) / "evidence" / "files" / "web"
     web.mkdir(parents=True, exist_ok=True)
@@ -544,6 +553,7 @@ def px_fetch_to_cache(folder: Path | str, url: str, query: list[dict[str, Any]],
 
 
 def cmd_pxweb(a: argparse.Namespace) -> None:
+    """Runs the `pxweb` command, and exits with status 1 and a hint when the server answers with an error or cannot be reached."""
     try:
         _pxweb(a)
     except urllib.error.HTTPError as e:
@@ -578,9 +588,9 @@ def _pxweb(a: argparse.Namespace) -> None:
             v = next((v for v in d["variables"] if v["code"] == a.args[1]), None)
             if not v:
                 sys.exit(f"no variable {a.args[1]}")
-            kw = norm(" ".join(a.args[2:]), fold_accents=True)
+            kw = normalize_text(" ".join(a.args[2:]), fold_accents=True)
             for c, t in zip(v["values"], v["valueTexts"], strict=False):
-                if kw in norm(t, fold_accents=True):
+                if kw in normalize_text(t, fold_accents=True):
                     print(f"{c}={t}")
     else:  # fetch
         if not a.args:
@@ -691,6 +701,7 @@ def _abstract(w: Meta) -> str:
 
 
 def cmd_papers(a: argparse.Namespace) -> None:
+    """Runs the `papers` command: searches OpenAlex for papers, and prints a warning when the OpenAlex budget is spent."""
     try:
         _papers(a)
         _budget_warning()
@@ -818,6 +829,7 @@ def _data_rows(rows: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 def cmd_data(a: argparse.Namespace) -> None:
+    """Runs the `data` command: runs a user's dependency-pinned data script and caches its output as a source."""
     folder, script = Path(a.folder), Path(a.script).resolve()
     if not script.exists():
         sys.exit(f"no script {a.script}")
@@ -862,11 +874,13 @@ def cmd_data(a: argparse.Namespace) -> None:
 
 
 def cmd_search(a: argparse.Namespace) -> None:
+    """Runs the `search` command: prints the paragraphs of a cached source that contain the keywords."""
     _, lines = load_lines(a.file)
     print_hits(lines, a.keywords, a.max)
 
 
 def parse_range(r: str, n: int) -> tuple[int, int]:
+    """Returns the first and last paragraph numbers of an `A-B` (or single number) range within `n` paragraphs; exits when it is malformed or out of bounds."""
     m = re.fullmatch(r"(\d+)(?:-(\d+))?", r)
     if not m:
         sys.exit(f"bad range {r!r}; use A-B")
@@ -877,6 +891,7 @@ def parse_range(r: str, n: int) -> tuple[int, int]:
 
 
 def cmd_show(a: argparse.Namespace) -> None:
+    """Runs the `show` command: prints a range of paragraphs from a cached source, capped at `SHOW_MAX_LINES`."""
     _, lines = load_lines(a.file)
     s, e = parse_range(a.range, len(lines))
     if e - s + 1 > SHOW_MAX_LINES:
@@ -907,6 +922,7 @@ def _trim(text: str, *, start_at: str | None = None, end_after: str | None = Non
 
 
 def cmd_quote(a: argparse.Namespace) -> None:
+    """Runs the `quote` command: writes an Evidence file quoting a range of paragraphs from a cached source."""
     folder = Path(a.folder)
     path, lines = load_lines(a.file)
     s, e = parse_range(a.range, len(lines))
@@ -1172,6 +1188,7 @@ def _calc_inputs(folder: Path, operands: Sequence[tuple[str, str]],
 
 
 def cmd_calc(a: argparse.Namespace) -> None:
+    """Runs the `calc` command: writes an Evidence file holding a calculation from cited Evidence figures and its result."""
     folder = Path(a.folder)
     out = folder / "evidence" / f"{a.id}.md"
     if out.exists() and not a.force:
@@ -1285,6 +1302,7 @@ def _archived_paras(url: str, snapshot_url: str | None) -> tuple[list[str] | Exc
 
 
 def cmd_verify(a: argparse.Namespace) -> None:
+    """Runs the `verify` command: prints a table checking each Evidence quote against its cached copy and its live source."""
     folder = Path(a.folder)
     files = sorted((folder / "evidence").glob("E-*.md"))
     if a.ids:
@@ -1310,7 +1328,7 @@ def cmd_verify(a: argparse.Namespace) -> None:
             p = folder / local
             if p.exists():
                 _, lines = load_lines(p)
-                cached = match_quality(quote, norm(" ".join(lines)))
+                cached = match_quality(quote, normalize_text(" ".join(lines)))
             else:
                 cached = "file missing"
         live = "—"
@@ -1334,7 +1352,7 @@ def cmd_verify(a: argparse.Namespace) -> None:
                     live = "unreachable"
                     note.append(f"archive: {type(apara).__name__}: {str(apara)[:60]}")
                 else:
-                    live = f"archived {_snapshot_date(snap)}: {match_quality(quote, norm(' '.join(apara)))}"
+                    live = f"archived {_snapshot_date(snap)}: {match_quality(quote, normalize_text(' '.join(apara)))}"
                     note.append(f"archive: {snap}")
             elif isinstance(paras, Exception):
                 live = "unreachable"
@@ -1344,7 +1362,7 @@ def cmd_verify(a: argparse.Namespace) -> None:
                 live = "unchanged"
                 note += how
             else:
-                live = match_quality(quote, norm(" ".join(paras)))
+                live = match_quality(quote, normalize_text(" ".join(paras)))
                 note += how
         print(f"| {f.stem} | {cached} | {live} | {'; '.join(note)} |")
 
@@ -1448,6 +1466,7 @@ def cmd_lawdiff(a: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    """Parses the command line and runs the chosen evidence command."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
