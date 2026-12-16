@@ -53,6 +53,7 @@ class RecordItem:
 
 
 class Turn(TypedDict):
+    """One turn of a debate case file: its side, stage, label, line number, text, the items shown and hidden, and whether it ends with a valid ID line (`idline`)."""
     side: str  # PRO | CON
     stage: str  # opening | rebuttal | rejoinder
     label: str
@@ -64,12 +65,14 @@ class Turn(TypedDict):
 
 
 class Section(TypedDict):
+    """One dimension's section of a case file: its dimension name, line number and Turns."""
     dim: str
     line: int
     turns: list[Turn]
 
 
 def frontmatter(text: str) -> dict[str, str]:
+    """Returns the `key: value` fields of a Markdown file's front matter, without trailing comments; empty when there is none."""
     m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
     fields: dict[str, str] = {}
     if m:
@@ -81,6 +84,7 @@ def frontmatter(text: str) -> dict[str, str]:
 
 
 def audit_field(text: str, name: str) -> str:
+    """Returns the value of the `- name:` audit line in an Evidence file, or an empty string when it is missing, blank or still a placeholder."""
     m = re.search(rf"^- {re.escape(name)}:[ \t]*(.*)$", text, re.M)
     if not m or not m.group(1).strip() or m.group(1).startswith("<"):
         return ""
@@ -115,6 +119,7 @@ def audit_result(text: str) -> str:
 
 
 def check_audits(evidence: Mapping[str, EvidenceFile]) -> list[str]:
+    """Returns the problems found in the audited Evidence files: audit fields whose values are not among the allowed ones."""
     problems: list[str] = []
     for eid, ev in evidence.items():
         text = ev.text
@@ -128,6 +133,7 @@ def check_audits(evidence: Mapping[str, EvidenceFile]) -> list[str]:
 
 
 def dimensions(folder: Path) -> set[str]:
+    """Returns the dimension names listed in the motion file, or an empty set when there is no motion file."""
     m = folder / "motion.md"
     if not m.exists():
         return set()
@@ -137,6 +143,7 @@ def dimensions(folder: Path) -> set[str]:
 
 
 def check_cases(folder: Path) -> list[str]:
+    """Returns the problems found in the case files of a debate folder: claim IDs, openings and the answers to them."""
     problems: list[str] = []
     defined: dict[str, str] = {}  # Claim ID -> file:line
     opening_claims: dict[tuple[str, str | None], list[str]] = {}
@@ -355,6 +362,7 @@ def check_confrontation(folder: Path, outdir: Path, evidence: Mapping[str, Evide
 
 
 def main() -> None:
+    """Checks a debate folder and prints the problems found; exits with status 2 on bad usage."""
     if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
         print(__doc__)
         return

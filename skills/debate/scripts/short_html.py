@@ -121,21 +121,25 @@ S: dict[str, Any] = SUI["en"]  # the strings of the language being built; see SU
 Figure = dict[str, Any]
 
 
-def esc(s: object) -> str:
+def escape_html(s: object) -> str:
+    """Returns the value as text that is safe inside HTML, quotes included."""
     return html.escape(str(s), quote=True)
 
 
 def slug(s: str) -> str:
+    """Returns the text as a lowercase slug of letters and digits joined by hyphens."""
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
 
 
 def words(s: str) -> int:
+    """Returns the number of words in the text, not counting Evidence links."""
     return len(re.sub(r"\[(E-[A-Z0-9-]+)\]\([^)]*\)", "", s).split())
 
 
 # ---------- inline markdown ----------
 
 def ev_link(i: str) -> str:
+    """Returns the HTML link to an Evidence file."""
     return f'<a class="ev" href="{R.EVDIR}/{i}.md">{i}</a>'
 
 
@@ -160,14 +164,17 @@ def nobreak(h: str) -> str:
 
 
 def chip(status: str) -> str:
-    return f'<span class="chip {CHIP_CLASS[status]}">{esc(S["chip"][status])}</span>'
+    """Returns the HTML chip that shows a status."""
+    return f'<span class="chip {CHIP_CLASS[status]}">{escape_html(S["chip"][status])}</span>'
 
 
 def bullets(text: str | None) -> list[str]:
+    """Returns the text of each bullet-list item in the text; empty for `None`."""
     return [b.strip() for b in re.findall(r"^\s*[-*] (.+)$", text or "", re.M)]
 
 
 def fields(body: str) -> dict[str, str]:
+    """Returns the labelled fields of a block, keyed by their canonical names."""
     out: dict[str, str] = {}
     for label, val in FIELD_RE.findall(body):
         out[LABEL_KEY[label]] = val.strip()
@@ -227,10 +234,12 @@ def check_mirror(original: str, translated: str, name: str) -> None:
 
 
 def strip_comments(t: str) -> str:
+    """Returns the text without HTML comments, keeping the section-key comments."""
     return re.sub(r"<!--(?!\s*\w+\s*-->).*?-->", "", t, flags=re.S)  # keeps the section keys
 
 
 def num(s: str) -> float:
+    """Returns the number written in the report language's format as a float."""
     s = s.strip()
     if S["code"] == "sl":
         s = s.replace(".", "").replace(",", ".")
@@ -267,27 +276,30 @@ def fig_spec(f: Figure) -> dict[str, Any]:
 
 
 def figure_block(f: Figure, spec: Mapping[str, Any] | None) -> str:
+    """Returns the HTML of a figure with its legend and cited sources, marking the pinned notes from the spec."""
     legend = ""
     if f.get("type") == "bar" and len(f.get("series", [])) > 1:
         legend = '<span class="legend">' + "".join(
-            f'<span><i class="k s{min(i + 1, 3)}"></i>{esc(s.get("name", ""))}</span>' for i, s in enumerate(f["series"])) + "</span>"
+            f'<span><i class="k s{min(i + 1, 3)}"></i>{escape_html(s.get("name", ""))}</span>' for i, s in enumerate(f["series"])) + "</span>"
     ids = R.fig_ids(f)
-    src = (f'<p class="fig-src">{esc(S["sources"])} ' + " ".join(ev_link(i) for i in ids) + "</p>") if ids else ""
+    src = (f'<p class="fig-src">{escape_html(S["sources"])} ' + " ".join(ev_link(i) for i in ids) + "</p>") if ids else ""
     cap = "".join(f'<p class="chart-cap">{inline(f[k])}</p>' for k in ("caption", "note") if f.get(k))
-    unit = f' <span class="unit">{esc(f["unit"])}</span>' if f.get("unit") else ""
-    return (f'<figure class="fig-chart"><figcaption><b>{esc(f.get("title", ""))}</b>{unit}{legend}</figcaption>'
-            f'<div class="chart" data-fig="{esc(f["id"])}" role="img" aria-label="{esc(f.get("title", ""))}"></div>{cap}{src}</figure>')
+    unit = f' <span class="unit">{escape_html(f["unit"])}</span>' if f.get("unit") else ""
+    return (f'<figure class="fig-chart"><figcaption><b>{escape_html(f.get("title", ""))}</b>{unit}{legend}</figcaption>'
+            f'<div class="chart" data-fig="{escape_html(f["id"])}" role="img" aria-label="{escape_html(f.get("title", ""))}"></div>{cap}{src}</figure>')
 
 
 # ---------- pieces of the page ----------
 
 def note(side: str, text: str, pinned: bool) -> str:
+    """Returns the HTML note of one side, with its pin number when it is pinned."""
     pin = f'<span class="pin" aria-hidden="true">{PIN_NO[side]}</span>' if pinned else ""
     cls = "za" if side == "PRO" else "proti"
-    return f'<div class="note {cls}">{pin}<b>{esc(R.STRINGS[S["code"]][side])}</b>{inline(text)}</div>'
+    return f'<div class="note {cls}">{pin}<b>{escape_html(R.STRINGS[S["code"]][side])}</b>{inline(text)}</div>'
 
 
 def pinned_sides(spec: Mapping[str, Any] | None) -> set[str]:
+    """Returns the sides that have a pinned note in the spec."""
     return {p["side"] for p in (spec or {}).get("pins", [])}
 
 
@@ -309,35 +321,37 @@ def deep_panel(dim: str, rdims: Mapping[str, Mapping[str, list[str]]], card: Map
     for key in R.BLOCKS:
         items = p.get(key, [])
         if items:
-            h += f'<{heading}>{esc(R.T("label_" + key))}</{heading}><ul>' + "".join(f"<li>{inline(i)}</li>" for i in items) + "</ul>"
+            h += f'<{heading}>{escape_html(R.translate_ui("label_" + key))}</{heading}><ul>' + "".join(f"<li>{inline(i)}</li>" for i in items) + "</ul>"
     conc = {s: bullets(card.get(f"{'Pro' if s == 'PRO' else 'Con'} concedes", "")) for s in ("PRO", "CON")}
     if any(conc.values()):
-        h += f'<{heading}>{esc(S["concedes"])}</{heading}><div class="args">'
+        h += f'<{heading}>{escape_html(S["concedes"])}</{heading}><div class="args">'
         for s in ("PRO", "CON"):
             items = conc[s] or [S["none"]]
-            h += (f'<div class="arg {"za" if s == "PRO" else "proti"}"><b>{esc(R.STRINGS[S["code"]][s])}</b><ul>'
+            h += (f'<div class="arg {"za" if s == "PRO" else "proti"}"><b>{escape_html(R.STRINGS[S["code"]][s])}</b><ul>'
                   + "".join(f"<li>{inline(i)}</li>" for i in items) + "</ul></div>")
         h += "</div>"
     turns = TURN_RE.findall(card.get("Exchange", ""))
     if turns:
-        h += f'<{heading}>{esc(S["exchange"])} <span class="h5note">{esc(S["shortened"])}</span></{heading}><div class="chat">'
+        h += f'<{heading}>{escape_html(S["exchange"])} <span class="h5note">{escape_html(S["shortened"])}</span></{heading}><div class="chat">'
         for side, stage, text in turns:
             cls = "za" if SIDE_WORDS[side.lower()] == "PRO" else "proti"
-            h += f'<div class="bub {cls}"><span class="who">{esc(side)} · {esc(stage.strip())}</span>{inline(text)}</div>'
+            h += f'<div class="bub {cls}"><span class="who">{escape_html(side)} · {escape_html(stage.strip())}</span>{inline(text)}</div>'
         h += "</div>"
-    links = f'<a href="report{sfx}.html#dim-{slug(dim)}">{esc(S["full_chapter"])}</a>'
+    links = f'<a href="report{sfx}.html#dim-{slug(dim)}">{escape_html(S["full_chapter"])}</a>'
     if has_conf:
-        links += f'<a href="report{sfx}.html#conf-{slug(dim)}">{esc(S["full_conf"])}</a>'
+        links += f'<a href="report{sfx}.html#conf-{slug(dim)}">{escape_html(S["full_conf"])}</a>'
     return h + f'<p class="deeplinks">{links}</p></div>'
 
 
 def details(inner: str, *, sub: str | None = None) -> str:
+    """Returns the HTML expandable block around the inner HTML, with a sub-label on its summary."""
     sub = S["more_sub"] if sub is None else sub
-    return (f'<details class="deep"><summary>{esc(S["more"])} <span class="sum-sub">{esc(sub)}</span></summary>'
+    return (f'<details class="deep"><summary>{escape_html(S["more"])} <span class="sum-sub">{escape_html(sub)}</span></summary>'
             f'<div class="deep-body">{inner}</div></details>')
 
 
 def check_card_balance(where: str, pro: str, con: str) -> None:
+    """Records a problem when the Pro and Con texts of a card differ too much in length."""
     a, b = words(pro), words(con)
     if min(a, b) >= 8 and max(a, b) > 2 * min(a, b):
         problems.append(f"BALANCE {where}: Pro {a} words, Con {b} words")
@@ -365,14 +379,15 @@ def scale_html(text: str, top: float) -> str:
         unit = x
     if not rows:
         return f'<p class="mc-none">{inline(text)}</p>'
-    bars = "".join(f'<div class="mc-row{" mf" if i else ""}"><span>{esc(lab)}</span>'
-                   f'<i style="--w:{max(0, v) / top * 100:.1f}%"></i><b>{esc(raw)}</b></div>'
+    bars = "".join(f'<div class="mc-row{" mf" if i else ""}"><span>{escape_html(lab)}</span>'
+                   f'<i style="--w:{max(0, v) / top * 100:.1f}%"></i><b>{escape_html(raw)}</b></div>'
                    for i, (lab, raw, v) in enumerate(rows))
     aria = f'{S["scale_aria"]}: ' + ", ".join(f"{lab} {raw}" for lab, raw, _ in rows) + (f" {unit}" if unit else "")
-    return f'<div class="mc" role="img" aria-label="{esc(aria)}">{bars}<div class="mc-u">{esc(unit)}</div></div>'
+    return f'<div class="mc" role="img" aria-label="{escape_html(aria)}">{bars}<div class="mc-u">{escape_html(unit)}</div></div>'
 
 
 def scale_max(cards: Iterable[Mapping[str, str]]) -> float:
+    """Returns the largest scale value on the cards, or 1 when there is none."""
     top = 0.0
     for c in cards:
         for x in c.get("Scale", "").split("·"):
@@ -459,13 +474,13 @@ def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path
                          f'<div class="big">{nobreak(inline(m.group(2)))}</div><p>{inline(m.group(3))}</p></div>')
         if len(items) != 4:
             problems.append(f"SHORT {head}: {len(items)} items; the template asks for four")
-        out["glance"] = (f'<section id="glance" aria-labelledby="h-glance"><h2 id="h-glance" class="vh">{esc(head)}</h2>'
+        out["glance"] = (f'<section id="glance" aria-labelledby="h-glance"><h2 id="h-glance" class="vh">{escape_html(head)}</h2>'
                          f'<div class="figs">{"".join(items)}</div></section>')
     # key figures
     if "figures" in secs:
         head, body = secs["figures"]
         lead_text = body.split("\n### ", 1)[0]
-        h = f'<section id="figures"><h2>{esc(head)}</h2>' + "".join(
+        h = f'<section id="figures"><h2>{escape_html(head)}</h2>' + "".join(
             f'<p class="sub">{inline(x)}</p>' for x in re.split(r"\n\s*\n", lead_text) if x.strip())
         deep_dims = []
         for m in re.finditer(r"^### (.+?)\n(.*?)(?=^### |\Z)", body, re.S | re.M):
@@ -522,7 +537,7 @@ def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path
         groups = ""
         if n:
             opn = [q for q in qs if q[0] == "unsettled"]
-            groups += (f'<div class="ugroup open"><div class="uhead"><b>{len(opn)}</b> {esc(S["groups"]["unsettled"])}</div>'
+            groups += (f'<div class="ugroup open"><div class="uhead"><b>{len(opn)}</b> {escape_html(S["groups"]["unsettled"])}</div>'
                        f'<div class="ucells">' + '<i class="u open"></i>' * len(opn) + "</div></div>")
             for st in ("settled", "leaning Pro", "leaning Con"):
                 g = [q for q in qs if q[0] == st]
@@ -531,28 +546,28 @@ def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path
                 uq_items = "".join(f'<li><i class="u {CHIP_CLASS[st]}" aria-hidden="true"></i>'
                                 + (f'<a href="#{anchor[d]}">{inline(q, chips=False)}</a>' if d in anchor else inline(q, chips=False)) + "</li>"
                                 for _, q, d in g)
-                groups += (f'<div class="ugroup"><div class="uhead"><b>{len(g)}</b> {esc(S["groups"][st])}</div>'
+                groups += (f'<div class="ugroup"><div class="uhead"><b>{len(g)}</b> {escape_html(S["groups"][st])}</div>'
                            f'<ul class="uq">{uq_items}</ul></div>')
         counts = ", ".join(f'{sum(1 for q in qs if q[0] == st)} {S["groups"][st]}' for st in ("settled", "leaning Pro", "leaning Con", "unsettled"))
-        units = (f'<figure class="units" aria-label="{esc(S["status_title"].format(n=n))}: {esc(counts)}">'
-                 f'<figcaption><b>{esc(S["status_title"].format(n=n))}</b></figcaption><div class="urow">{groups}</div></figure>') if n else ""
+        units = (f'<figure class="units" aria-label="{escape_html(S["status_title"].format(n=n))}: {escape_html(counts)}">'
+                 f'<figcaption><b>{escape_html(S["status_title"].format(n=n))}</b></figcaption><div class="urow">{groups}</div></figure>') if n else ""
         cols = ""
         for s, k in (("PRO", "Pro"), ("CON", "Con")):
             if not fl.get(k):
                 problems.append(f"SHORT {head}: no **{k}** list")
-            cols += (f'<div class="col {"za" if s == "PRO" else "proti"}"><h3>{esc(S["stronger"][s])}</h3><ul>'
+            cols += (f'<div class="col {"za" if s == "PRO" else "proti"}"><h3>{escape_html(S["stronger"][s])}</h3><ul>'
                      + "".join(f"<li>{inline(b)}</li>" for b in bullets(fl.get(k, ""))) + "</ul></div>")
         sub = f'<p class="sub">{inline(lead[0])}</p>' if lead else ""
         fine = "".join(f'<p class="fine">{inline(x)}</p>' for x in lead[1:])
-        out["strength"] = f'<section id="strength"><h2>{esc(head)}</h2>{sub}{units}<div class="pair">{cols}</div>{fine}</section>'
+        out["strength"] = f'<section id="strength"><h2>{escape_html(head)}</h2>{sub}{units}<div class="pair">{cols}</div>{fine}</section>'
     # dimensions
     if "dimensions" in secs:
         head, body = secs["dimensions"]
         lead = [x.strip() for x in re.split(r"\n\s*\n", body.split("\n### ", 1)[0]) if x.strip()]
         top = scale_max(cards)
-        h = (f'<section id="dimensions"><h2>{esc(head)}</h2>' + "".join(f'<p class="sub">{inline(x)}</p>' for x in lead)
+        h = (f'<section id="dimensions"><h2>{escape_html(head)}</h2>' + "".join(f'<p class="sub">{inline(x)}</p>' for x in lead)
              + f'<div class="toolbar"><button type="button" class="openall" id="openAll" aria-pressed="false"'
-               f' data-open-label="{esc(S["open_all"])}" data-close-label="{esc(S["close_all"])}">{esc(S["open_all"])}</button></div>')
+               f' data-open-label="{escape_html(S["open_all"])}" data-close-label="{escape_html(S["close_all"])}">{escape_html(S["open_all"])}</button></div>')
         group = None
         for c in cards:
             d = c["dim"]
@@ -608,7 +623,7 @@ def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path
         thead, tbody = (cells[0], cells[1:]) if cells else (["", "", ""], [])
         trs = "".join(f'<tr><td class="za">{inline(z)}</td><th class="topic" scope="row">{inline(t)}</th><td class="proti">{inline(p)}</td></tr>'
                       for z, t, p in tbody)
-        out["values"] = (f'<section id="values"><h2>{esc(head)}</h2>' + "".join(f'<p class="sub">{inline(x)}</p>' for x in lead)
+        out["values"] = (f'<section id="values"><h2>{escape_html(head)}</h2>' + "".join(f'<p class="sub">{inline(x)}</p>' for x in lead)
                          + f'<table class="values"><thead><tr><th class="za" scope="col">{inline(thead[0])}</th>'
                            f'<th class="topic" scope="col">{inline(thead[1])}</th><th class="proti" scope="col">{inline(thead[2])}</th></tr></thead>'
                            f'<tbody>{trs}</tbody></table></section>')
@@ -621,13 +636,13 @@ def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path
         for it in items:
             m = re.match(r"^\*\*(.+?)\*\*:?\s*(.*)$", it)
             lis += (f"<li><b>{inline(m.group(1))}</b><span>{inline(m.group(2))}</span></li>" if m else f"<li><span>{inline(it)}</span></li>")
-        out["unknowns"] = (f'<section id="unknowns"><h2>{esc(head)}</h2>' + "".join(f'<p class="sub">{inline(x)}</p>' for x in lead)
+        out["unknowns"] = (f'<section id="unknowns"><h2>{escape_html(head)}</h2>' + "".join(f'<p class="sub">{inline(x)}</p>' for x in lead)
                            + f'<ol class="unknown">{lis}</ol></section>')
 
     main_html = "\n".join(out[k] for k in order if k in out)
-    nav = "".join(f'<a href="#{k}">{esc(secs[k][0])}</a>' for k in order if k in out)
+    nav = "".join(f'<a href="#{k}">{escape_html(secs[k][0])}</a>' for k in order if k in out)
     brand = title.split(":", 1)[0] if ":" in title and len(title.split(":", 1)[0]) <= 30 else S["brand"]
-    sub = f' <span>{esc(S["brand"].lower())}</span>' if brand != S["brand"] else ""
+    sub = f' <span>{escape_html(S["brand"].lower())}</span>' if brand != S["brand"] else ""
     first = next((k for k in order if k in out), "glance")
 
     # Evidence the page cites: checked, then embedded for the source panel
@@ -652,29 +667,29 @@ def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path
     jdump = lambda o: json.dumps(o, ensure_ascii=False).replace("</", "<\\/")  # noqa: E731
     css = (ASSETS / "fonts.css").read_text(encoding="utf-8") + CSS
     page = f"""<!doctype html>
-<html lang="{esc(code)}">
+<html lang="{escape_html(code)}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{esc(title[:100])}</title>
+<title>{escape_html(title[:100])}</title>
 <style>{css}</style>
 </head>
 <body>
-<a class="skip" href="#{first}">{esc(S["skip"])}</a>
-<nav class="toc" aria-label="{esc(S["nav"])}"><div class="toc-in">
-<a class="brand" href="#top">{esc(brand)}{sub}</a>
+<a class="skip" href="#{first}">{escape_html(S["skip"])}</a>
+<nav class="toc" aria-label="{escape_html(S["nav"])}"><div class="toc-in">
+<a class="brand" href="#top">{escape_html(brand)}{sub}</a>
 <div class="toc-links">{nav}</div>
 </div></nav>
 <header class="top" id="top">
 <h1>{inline(title, chips=False)}</h1>
 <p class="lede">{inline(lede)}</p>
-<div class="meta">{inline(meta)} · {esc(S["full_text"])} <a href="report{sfx}.html">{esc(S["full"])}</a><span class="hint">{esc(S["hint"])}</span></div>
-<p class="notice">{esc(S["notice"])}</p>
+<div class="meta">{inline(meta)} · {escape_html(S["full_text"])} <a href="report{sfx}.html">{escape_html(S["full"])}</a><span class="hint">{escape_html(S["hint"])}</span></div>
+<p class="notice">{escape_html(S["notice"])}</p>
 </header>
 <main>
 {main_html}
 </main>
-<footer><p>{esc(S["footer"])} <a href="report{sfx}.html#methodology">{esc(S["method"])}</a>.</p></footer>
+<footer><p>{escape_html(S["footer"])} <a href="report{sfx}.html#methodology">{escape_html(S["method"])}</a>.</p></footer>
 <dialog class="drawer" id="evd" aria-labelledby="evdTitle"><div class="dr-in" id="evdIn"></div></dialog>
 <script type="application/json" id="evdata">{jdump(keep)}</script>
 <script type="application/json" id="figdata">{jdump(shown)}</script>
@@ -947,7 +962,7 @@ JS = r"""
 (function(){
   function J(id){try{return JSON.parse(document.getElementById(id).textContent);}catch(e){return {};}}
   var EV=J('evdata'), FIG=J('figdata'), UI=J('uidata');
-  function esc(t){return String(t==null?'':t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  function escape_html(t){return String(t==null?'':t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
 
   // the section in view, underlined in the sticky menu
   (function(){
@@ -1051,14 +1066,14 @@ JS = r"""
     if(opener) opener.setAttribute('aria-expanded','false');
     opener=a; a.setAttribute('aria-expanded','true');
     var cls=d.audit==='passed'?'ok':(d.audit==='partial'?'part':'');
-    var tags='<span class="tag">'+esc((UI.tiers||{})[d.tier]||d.tier)+'</span><span class="tag '+cls+'">'+esc(UI[d.audit]||d.audit)+'</span>'+
-      ((d.cherry&&/^(yes|da)/i.test(d.cherry))?'<span class="tag part">'+esc(UI.cherry)+'</span>':'');
-    box.innerHTML='<div class="dr-top"><span class="dr-id">'+esc(UI.source)+' '+m[1]+'</span><button class="dr-x" type="button" aria-label="'+esc(UI.close)+'"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg></button></div>'+
-      '<h3 id="evdTitle">'+esc(d.title)+'</h3><p class="src">'+esc(d.publisher)+(d.published?' · '+esc(d.published):'')+'</p>'+
-      '<div class="tags">'+tags+'</div><blockquote>'+esc(d.quote)+'</blockquote>'+
-      (d.translation?'<p class="tr">'+esc(UI.translation)+'</p><blockquote>'+esc(d.translation)+'</blockquote>':'')+
-      '<div class="links">'+(d.url?'<a href="'+esc(d.url)+'" target="_blank" rel="noopener">'+esc(UI.open)+'</a>':'')+
-      '<a href="'+esc(a.getAttribute('href'))+'">'+esc(UI.file)+'</a></div><p class="note2">'+esc(UI.note)+'</p>';
+    var tags='<span class="tag">'+escape_html((UI.tiers||{})[d.tier]||d.tier)+'</span><span class="tag '+cls+'">'+escape_html(UI[d.audit]||d.audit)+'</span>'+
+      ((d.cherry&&/^(yes|da)/i.test(d.cherry))?'<span class="tag part">'+escape_html(UI.cherry)+'</span>':'');
+    box.innerHTML='<div class="dr-top"><span class="dr-id">'+escape_html(UI.source)+' '+m[1]+'</span><button class="dr-x" type="button" aria-label="'+escape_html(UI.close)+'"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg></button></div>'+
+      '<h3 id="evdTitle">'+escape_html(d.title)+'</h3><p class="src">'+escape_html(d.publisher)+(d.published?' · '+escape_html(d.published):'')+'</p>'+
+      '<div class="tags">'+tags+'</div><blockquote>'+escape_html(d.quote)+'</blockquote>'+
+      (d.translation?'<p class="tr">'+escape_html(UI.translation)+'</p><blockquote>'+escape_html(d.translation)+'</blockquote>':'')+
+      '<div class="links">'+(d.url?'<a href="'+escape_html(d.url)+'" target="_blank" rel="noopener">'+escape_html(UI.open)+'</a>':'')+
+      '<a href="'+escape_html(a.getAttribute('href'))+'">'+escape_html(UI.file)+'</a></div><p class="note2">'+escape_html(UI.note)+'</p>';
     if(dlg.open) dlg.close(); dlg.show(); dlg.scrollTop=0; var x=box.querySelector('.dr-x'); if(x) x.focus();
   });
   dlg.addEventListener('click',function(e){ if(e.target.closest('.dr-x')) close(); });
