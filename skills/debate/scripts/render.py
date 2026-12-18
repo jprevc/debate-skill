@@ -53,9 +53,9 @@ def launch_chromium(p: Playwright) -> Browser:
 
 def main() -> None:
     """Renders the page named on the command line and prints it as JSON on stdout (see the module docstring)."""
-    ap = argparse.ArgumentParser()
-    ap.add_argument("url")
-    ap.add_argument("--wait-ms", type=int, default=3000, help="extra wait after network idle (default 3000)")
+    ap = argparse.ArgumentParser(description="Load a page in headless Chromium and print its text and links as JSON on stdout.")
+    ap.add_argument("url", help="address of the page to render")
+    ap.add_argument("--wait-ms", type=int, default=3000, help="extra wait in milliseconds after network idle (default 3000)")
     a = ap.parse_args()
     with sync_playwright() as p:
         browser = launch_chromium(p)
