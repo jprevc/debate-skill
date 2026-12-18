@@ -29,7 +29,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-import report_html as R
+import report_html as report_html
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 SECTIONS = ("glance", "figures", "strength", "dimensions", "values", "unknowns")
@@ -44,17 +44,17 @@ LABELS = {
     "Con concedes": ["Con concedes", "Proti priznava"], "Exchange": ["Exchange", "Razprava"],
     "Dimension": ["Dimension", "Področje"],
 }
-LABEL_KEY = {w: k for k, ws in LABELS.items() for w in ws}
-LABEL_ALT = "|".join(sorted(map(re.escape, LABEL_KEY), key=len, reverse=True))
+LABEL_KEY = {word: canonical for canonical, accepted_words in LABELS.items() for word in accepted_words}
+LABEL_PATTERN = "|".join(sorted(map(re.escape, LABEL_KEY), key=len, reverse=True))
 # a field runs to the next label, or to a blank line followed by a paragraph that is not a list item
-FIELD_RE = re.compile(rf"^\*\*({LABEL_ALT})\*\*:[ \t]*(.*?)(?=^\*\*(?:{LABEL_ALT})\*\*:|\n[ \t]*\n(?=[ \t]*[^\s*-])|\Z)",
+FIELD_RE = re.compile(rf"^\*\*({LABEL_PATTERN})\*\*:[ \t]*(.*?)(?=^\*\*(?:{LABEL_PATTERN})\*\*:|\n[ \t]*\n(?=[ \t]*[^\s*-])|\Z)",
                       re.S | re.M)
 SIDE_WORDS = {"pro": "PRO", "za": "PRO", "con": "CON", "proti": "CON"}
 TURN_RE = re.compile(r"^\s*[-*] \*\*(Pro|Con|Za|Proti) · ([^*]+?)\*\*:?\s*(.+)$", re.M)
-PIN_NO = {"PRO": "1", "CON": "2"}
+PIN_NUMBER = {"PRO": "1", "CON": "2"}
 
 # Interface strings: values are strings or nested dicts of strings, so one precise type would hide nothing.
-SUI: dict[str, dict[str, Any]] = {
+INTERFACE_STRINGS: dict[str, dict[str, Any]] = {
     "en": {
         "brand": "Short report", "skip": "Skip to content", "nav": "Sections",
         "notice": "This page maps the evidence and the cruxes of the debate. It does not recommend a decision: "
@@ -115,556 +115,556 @@ SUI: dict[str, dict[str, Any]] = {
 CHIP_CLASS = {"settled": "settled", "unsettled": "open", "leaning Pro": "za", "leaning Con": "proti"}
 
 problems: list[str] = []
-S: dict[str, Any] = SUI["en"]  # the strings of the language being built; see SUI
+page_strings: dict[str, Any] = INTERFACE_STRINGS["en"]  # the strings of the language being built; see INTERFACE_STRINGS
 
 # A figure, as parsed from figures.json; its shape is checked by report_html.check_figure.
 Figure = dict[str, Any]
 
 
-def escape_html(s: object) -> str:
+def escape_html(value: object) -> str:
     """Returns the value as text that is safe inside HTML, quotes included."""
-    return html.escape(str(s), quote=True)
+    return html.escape(str(value), quote=True)
 
 
-def slug(s: str) -> str:
+def slug(text: str) -> str:
     """Returns the text as a lowercase slug of letters and digits joined by hyphens."""
-    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
-def words(s: str) -> int:
+def words(text: str) -> int:
     """Returns the number of words in the text, not counting Evidence links."""
-    return len(re.sub(r"\[(E-[A-Z0-9-]+)\]\([^)]*\)", "", s).split())
+    return len(re.sub(r"\[(E-[A-Z0-9-]+)\]\([^)]*\)", "", text).split())
 
 
 # ---------- inline markdown ----------
 
-def ev_link(i: str) -> str:
+def format_evidence_link(evidence_id: str) -> str:
     """Returns the HTML link to an Evidence file."""
-    return f'<a class="ev" href="{R.EVDIR}/{i}.md">{i}</a>'
+    return f'<a class="ev" href="{report_html.EVIDENCE_FOLDER}/{evidence_id}.md">{evidence_id}</a>'
 
 
-def inline(t: str, *, chips: bool = True) -> str:
+def render_inline_markdown(text: str, *, chips: bool = True) -> str:
     """The inline Markdown the Report and the template use: Evidence links, other links, bold, italics."""
-    t = html.escape(t.strip(), quote=False)
-    t = re.sub(rf"\[({R.EID})\]\([^)]*\)", lambda m: ev_link(m.group(1)), t)
-    t = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", lambda m: f'<a href="{m.group(2)}">{m.group(1)}</a>', t)
-    t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
-    t = re.sub(r"(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?![*\w])", r"<i>\1</i>", t)
+    text = html.escape(text.strip(), quote=False)
+    text = re.sub(rf"\[({report_html.EVIDENCE_ID_PATTERN})\]\([^)]*\)", lambda match: format_evidence_link(match.group(1)), text)
+    text = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", lambda match: f'<a href="{match.group(2)}">{match.group(1)}</a>', text)
+    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+    text = re.sub(r"(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?![*\w])", r"<i>\1</i>", text)
     if chips:
-        t = re.sub(R.STATUS_MARK + r"\.?", lambda m: " " + chip(R.STATUS_WORDS[m.group(1)]), t)
+        text = re.sub(report_html.STATUS_MARK + r"\.?", lambda match: " " + render_status_chip(report_html.STATUS_WORDS[match.group(1)]), text)
     # an Evidence label carries its own frame: drop the parentheses the Markdown wraps it in
     pill = r'<a class="ev" href="[^"]+">[^<]+</a>'
-    return re.sub(r"\(\s*(" + pill + r"(?:\s*[,;]\s*" + pill + r")*)\s*\)", r"\1", t)
+    return re.sub(r"\(\s*(" + pill + r"(?:\s*[,;]\s*" + pill + r")*)\s*\)", r"\1", text)
 
 
-def nobreak(h: str) -> str:
+def add_non_breaking_spaces(html_text: str) -> str:
     """Keep "≈ 1" and a number with a short unit ("1 mrd", "18 %") on one line; the rest may wrap."""
-    h = re.sub(r"(?<=[≈~<>\d]) (?=[\d\w%€$£]{1,4}(?:[ ,.;]|$))(?![^<]*>)", "&nbsp;", h)
-    return re.sub(r"\b([A-Z]{3}|[€$£]) (?=\d)(?![^<]*>)", r"\1&nbsp;", h)  # "EUR 80", "€ 5"
+    html_text = re.sub(r"(?<=[≈~<>\d]) (?=[\d\w%€$£]{1,4}(?:[ ,.;]|$))(?![^<]*>)", "&nbsp;", html_text)
+    return re.sub(r"\b([A-Z]{3}|[€$£]) (?=\d)(?![^<]*>)", r"\1&nbsp;", html_text)  # "EUR 80", "€ 5"
 
 
-def chip(status: str) -> str:
+def render_status_chip(status: str) -> str:
     """Returns the HTML chip that shows a status."""
-    return f'<span class="chip {CHIP_CLASS[status]}">{escape_html(S["chip"][status])}</span>'
+    return f'<span class="chip {CHIP_CLASS[status]}">{escape_html(page_strings["chip"][status])}</span>'
 
 
-def bullets(text: str | None) -> list[str]:
+def bullet_texts(text: str | None) -> list[str]:
     """Returns the text of each bullet-list item in the text; empty for `None`."""
-    return [b.strip() for b in re.findall(r"^\s*[-*] (.+)$", text or "", re.M)]
+    return [bullet.strip() for bullet in re.findall(r"^\s*[-*] (.+)$", text or "", re.M)]
 
 
-def fields(body: str) -> dict[str, str]:
+def read_fields(body: str) -> dict[str, str]:
     """Returns the labelled fields of a block, keyed by their canonical names."""
-    out: dict[str, str] = {}
-    for label, val in FIELD_RE.findall(body):
-        out[LABEL_KEY[label]] = val.strip()
-    return out
+    fields_by_name: dict[str, str] = {}
+    for label, value in FIELD_RE.findall(body):
+        fields_by_name[LABEL_KEY[label]] = value.strip()
+    return fields_by_name
 
 
 # ---------- reading ----------
 
-def sections(md: str) -> tuple[dict[str, tuple[str, str]], list[str]]:
+def read_sections(markdown: str) -> tuple[dict[str, tuple[str, str]], list[str]]:
     """{key: (heading, body)} for each "## Heading <!-- key -->"."""
-    out: dict[str, tuple[str, str]] = {}
+    sections_by_key: dict[str, tuple[str, str]] = {}
     order: list[str] = []
-    for m in re.finditer(r"^## (.+?)\s*<!--\s*(\w+)\s*-->\s*$\n(.*?)(?=^## |\Z)", md, re.S | re.M):
-        head, key, body = m.group(1).strip(), m.group(2).strip(), m.group(3)
+    for match in re.finditer(r"^## (.+?)\s*<!--\s*(\w+)\s*-->\s*$\n(.*?)(?=^## |\Z)", markdown, re.S | re.M):
+        head, key, body = match.group(1).strip(), match.group(2).strip(), match.group(3)
         if key not in SECTIONS:
             problems.append(f"SHORT section '{head}': unknown key <!-- {key} -->; use one of {', '.join(SECTIONS)}")
             continue
-        out[key] = (head, body)
+        sections_by_key[key] = (head, body)
         order.append(key)
-    for k in REQUIRED:
-        if k not in out:
-            problems.append(f"SHORT: no '## … <!-- {k} -->' section")
-    return out, order
+    for required_key in REQUIRED:
+        if required_key not in sections_by_key:
+            problems.append(f"SHORT: no '## … <!-- {required_key} -->' section")
+    return sections_by_key, order
 
 
-def report_dims(report: str) -> dict[str, dict[str, list[str]]]:
+def read_report_dimensions(report: str) -> dict[str, dict[str, list[str]]]:
     """{Dimension: {"Settled": [...], "Open questions": [...], "Value questions": [...]}} from Section 2."""
-    sec = re.search(r"^## 2\..*?\n(.*?)(?=^## 3\.|\Z)", report, re.S | re.M)
-    out: dict[str, dict[str, list[str]]] = {}
-    for m in re.finditer(r"^### (.+?)\n(.*?)(?=^### |\Z)", sec.group(1) if sec else "", re.S | re.M):
-        body = m.group(2)
-        parts = {R.LABEL_WORDS[k]: v for k, v in re.findall(
-            rf"^\*\*({R.LABEL_RE})\*\*(?: \([^)]*\))?:?(.*?)(?=^\*\*(?:{R.LABEL_RE})\*\*|\Z)", body, re.S | re.M)}
-        out[m.group(1).strip()] = {k: bullets(parts.get(k)) for k in R.BLOCKS}
-    return out
+    section_two = re.search(r"^## 2\..*?\n(.*?)(?=^## 3\.|\Z)", report, re.S | re.M)
+    dimensions: dict[str, dict[str, list[str]]] = {}
+    for match in re.finditer(r"^### (.+?)\n(.*?)(?=^### |\Z)", section_two.group(1) if section_two else "", re.S | re.M):
+        body = match.group(2)
+        parts = {report_html.LABEL_WORDS[key]: value for key, value in re.findall(
+            rf"^\*\*({report_html.LABEL_RE})\*\*(?: \([^)]*\))?:?(.*?)(?=^\*\*(?:{report_html.LABEL_RE})\*\*|\Z)", body, re.S | re.M)}
+        dimensions[match.group(1).strip()] = {block: bullet_texts(parts.get(block)) for block in report_html.BLOCKS}
+    return dimensions
 
 
-def _mirror_shape(md: str) -> tuple[list[str], list[list[str]]]:
-    secs, _ = sections(strip_comments(md))
-    cards = re.findall(r"^### .+?\n(.*?)(?=^### |\Z)", secs.get("dimensions", ("", ""))[1], re.S | re.M)
-    return list(secs), [sorted(set(re.findall(rf"\[({R.EID})\]", c))) for c in cards]
+def _section_keys_and_card_evidence(markdown: str) -> tuple[list[str], list[list[str]]]:
+    found_sections, _ = read_sections(strip_comments(markdown))
+    cards = re.findall(r"^### .+?\n(.*?)(?=^### |\Z)", found_sections.get("dimensions", ("", ""))[1], re.S | re.M)
+    return list(found_sections), [sorted(set(re.findall(rf"\[({report_html.EVIDENCE_ID_PATTERN})\]", card))) for card in cards]
 
 
 def check_mirror(original: str, translated: str, name: str) -> None:
     """A translated short report has the original's sections, and per card the same Evidence, in the same order."""
     saved = problems[:]
-    (ks, a), (kt, b) = _mirror_shape(original), _mirror_shape(translated)
+    (original_keys, original_cards), (translated_keys, translated_cards) = _section_keys_and_card_evidence(original), _section_keys_and_card_evidence(translated)
     del problems[:]
     problems.extend(saved)
-    if ks != kt:
-        problems.append(f"SHORT {name}: sections {kt}, but report-short.md has {ks}")
-    if len(a) != len(b):
-        problems.append(f"SHORT {name}: {len(b)} cards, but report-short.md has {len(a)}")
-    for i, (x, y) in enumerate(zip(a, b, strict=False), 1):
-        if x != y:
-            problems.append(f"SHORT {name}: card {i} cites {', '.join(sorted(set(y) ^ set(x)))} differently from report-short.md")
+    if original_keys != translated_keys:
+        problems.append(f"SHORT {name}: sections {translated_keys}, but report-short.md has {original_keys}")
+    if len(original_cards) != len(translated_cards):
+        problems.append(f"SHORT {name}: {len(translated_cards)} cards, but report-short.md has {len(original_cards)}")
+    for card_number, (original_ids, translated_ids) in enumerate(zip(original_cards, translated_cards, strict=False), 1):
+        if original_ids != translated_ids:
+            problems.append(f"SHORT {name}: card {card_number} cites {', '.join(sorted(set(translated_ids) ^ set(original_ids)))} differently from report-short.md")
 
 
-def strip_comments(t: str) -> str:
+def strip_comments(text: str) -> str:
     """Returns the text without HTML comments, keeping the section-key comments."""
-    return re.sub(r"<!--(?!\s*\w+\s*-->).*?-->", "", t, flags=re.S)  # keeps the section keys
+    return re.sub(r"<!--(?!\s*\w+\s*-->).*?-->", "", text, flags=re.S)  # keeps the section keys
 
 
-def num(s: str) -> float:
+def parse_number(text: str) -> float:
     """Returns the number written in the report language's format as a float."""
-    s = s.strip()
-    if S["code"] == "sl":
-        s = s.replace(".", "").replace(",", ".")
+    text = text.strip()
+    if page_strings["code"] == "sl":
+        text = text.replace(".", "").replace(",", ".")
     else:
-        s = s.replace(",", "")
-    return float(s)
+        text = text.replace(",", "")
+    return float(text)
 
 
 # ---------- figures ----------
 
-def fig_spec(f: Figure) -> dict[str, Any]:
+def build_figure_spec(figure: Figure) -> dict[str, Any]:
     """What the page script needs to draw a figure, after checking its pins."""
-    keep = ("id", "type", "title", "unit", "categories", "series", "x_label", "y_label", "emphasis")
-    spec = {k: f[k] for k in keep if k in f}
+    copied_keys = ("id", "type", "title", "unit", "categories", "series", "x_label", "y_label", "emphasis")
+    spec = {key: figure[key] for key in copied_keys if key in figure}
     pins: list[dict[str, Any]] = []
-    for p in f.get("pins", []):
-        side = SIDE_WORDS.get(str(p.get("side", "")).lower())
-        at = p.get("at")
+    for pin in figure.get("pins", []):
+        side = SIDE_WORDS.get(str(pin.get("side", "")).lower())
+        position = pin.get("at")
         if not side:
-            problems.append(f"SHORT figure '{f.get('id')}': pin side '{p.get('side')}' is not pro or con")
+            problems.append(f"SHORT figure '{figure.get('id')}': pin side '{pin.get('side')}' is not pro or con")
             continue
-        if f.get("type") == "bar" and at not in f.get("categories", []):
-            problems.append(f"SHORT figure '{f.get('id')}': pin at '{at}' is not one of its categories")
+        if figure.get("type") == "bar" and position not in figure.get("categories", []):
+            problems.append(f"SHORT figure '{figure.get('id')}': pin at '{position}' is not one of its categories")
             continue
-        if f.get("type") == "line" and not (isinstance(at, list) and len(at) == 2):
-            problems.append(f"SHORT figure '{f.get('id')}': a line-chart pin is at [x, y]")
+        if figure.get("type") == "line" and not (isinstance(position, list) and len(position) == 2):
+            problems.append(f"SHORT figure '{figure.get('id')}': a line-chart pin is at [x, y]")
             continue
-        pins.append({"side": side, "n": PIN_NO[side], "at": at})
+        pins.append({"side": side, "n": PIN_NUMBER[side], "at": position})
     spec["pins"] = pins
-    for e in f.get("emphasis", []):
-        if e not in f.get("categories", []):
-            problems.append(f"SHORT figure '{f.get('id')}': emphasis '{e}' is not one of its categories")
+    for emphasized_category in figure.get("emphasis", []):
+        if emphasized_category not in figure.get("categories", []):
+            problems.append(f"SHORT figure '{figure.get('id')}': emphasis '{emphasized_category}' is not one of its categories")
     return spec
 
 
-def figure_block(f: Figure, spec: Mapping[str, Any] | None) -> str:
+def render_figure(figure: Figure, spec: Mapping[str, Any] | None) -> str:
     """Returns the HTML of a figure with its legend and cited sources, marking the pinned notes from the spec."""
     legend = ""
-    if f.get("type") == "bar" and len(f.get("series", [])) > 1:
+    if figure.get("type") == "bar" and len(figure.get("series", [])) > 1:
         legend = '<span class="legend">' + "".join(
-            f'<span><i class="k s{min(i + 1, 3)}"></i>{escape_html(s.get("name", ""))}</span>' for i, s in enumerate(f["series"])) + "</span>"
-    ids = R.fig_ids(f)
-    src = (f'<p class="fig-src">{escape_html(S["sources"])} ' + " ".join(ev_link(i) for i in ids) + "</p>") if ids else ""
-    cap = "".join(f'<p class="chart-cap">{inline(f[k])}</p>' for k in ("caption", "note") if f.get(k))
-    unit = f' <span class="unit">{escape_html(f["unit"])}</span>' if f.get("unit") else ""
-    return (f'<figure class="fig-chart"><figcaption><b>{escape_html(f.get("title", ""))}</b>{unit}{legend}</figcaption>'
-            f'<div class="chart" data-fig="{escape_html(f["id"])}" role="img" aria-label="{escape_html(f.get("title", ""))}"></div>{cap}{src}</figure>')
+            f'<span><i class="k s{min(index + 1, 3)}"></i>{escape_html(series_entry.get("name", ""))}</span>' for index, series_entry in enumerate(figure["series"])) + "</span>"
+    evidence_ids = report_html.figure_evidence_ids(figure)
+    sources_html = (f'<p class="fig-src">{escape_html(page_strings["sources"])} ' + " ".join(format_evidence_link(evidence_id) for evidence_id in evidence_ids) + "</p>") if evidence_ids else ""
+    captions_html = "".join(f'<p class="chart-cap">{render_inline_markdown(figure[key])}</p>' for key in ("caption", "note") if figure.get(key))
+    unit = f' <span class="unit">{escape_html(figure["unit"])}</span>' if figure.get("unit") else ""
+    return (f'<figure class="fig-chart"><figcaption><b>{escape_html(figure.get("title", ""))}</b>{unit}{legend}</figcaption>'
+            f'<div class="chart" data-fig="{escape_html(figure["id"])}" role="img" aria-label="{escape_html(figure.get("title", ""))}"></div>{captions_html}{sources_html}</figure>')
 
 
 # ---------- pieces of the page ----------
 
-def note(side: str, text: str, pinned: bool) -> str:
+def render_note(side: str, text: str, pinned: bool) -> str:
     """Returns the HTML note of one side, with its pin number when it is pinned."""
-    pin = f'<span class="pin" aria-hidden="true">{PIN_NO[side]}</span>' if pinned else ""
-    cls = "za" if side == "PRO" else "proti"
-    return f'<div class="note {cls}">{pin}<b>{escape_html(R.STRINGS[S["code"]][side])}</b>{inline(text)}</div>'
+    pin_html = f'<span class="pin" aria-hidden="true">{PIN_NUMBER[side]}</span>' if pinned else ""
+    css_class = "za" if side == "PRO" else "proti"
+    return f'<div class="note {css_class}">{pin_html}<b>{escape_html(report_html.STRINGS[page_strings["code"]][side])}</b>{render_inline_markdown(text)}</div>'
 
 
 def pinned_sides(spec: Mapping[str, Any] | None) -> set[str]:
     """Returns the sides that have a pinned note in the spec."""
-    return {p["side"] for p in (spec or {}).get("pins", [])}
+    return {pin["side"] for pin in (spec or {}).get("pins", [])}
 
 
-def deep_panel(dim: str, rdims: Mapping[str, Mapping[str, list[str]]], card: Mapping[str, str], sfx: str,
-               has_conf: bool, *, heading: str = "h4") -> str:
+def render_deep_panel(dimension: str, report_dimensions: Mapping[str, Mapping[str, list[str]]], card: Mapping[str, str], language_suffix: str,
+               has_confrontation: bool, *, heading: str = "h4") -> str:
     """Returns the HTML for one dimension's expandable deep part: the dimension's blocks, what each side concedes,
     the shortened exchange, and links to the full chapter (and confidence section) of the long report.
 
-    :param dim: the dimension's name, as in the report; it also forms the link anchors.
-    :param rdims: each dimension's blocks, keyed by dimension and then by block name, each a list of bullet texts.
+    :param dimension: the dimension's name, as in the report; it also forms the link anchors.
+    :param report_dimensions: each dimension's blocks, keyed by dimension and then by block name, each a list of bullet texts.
     :param card: the dimension's card fields (``Pro concedes``, ``Con concedes``, ``Exchange``).
-    :param sfx: the language suffix of the long report's file name, or "" for the default language.
-    :param has_conf: whether the long report has a confidence section for this dimension to link to.
+    :param language_suffix: the language suffix of the long report's file name, or "" for the default language.
+    :param has_confrontation: whether the long report has a confidence section for this dimension to link to.
     :param heading: the tag used for the part's sub-headings.
     :returns: the ``deep-part`` div; a part with no blocks, concessions or exchange holds only the links.
     """
-    p = rdims.get(dim, {})
-    h = '<div class="deep-part">'
-    for key in R.BLOCKS:
-        items = p.get(key, [])
+    blocks = report_dimensions.get(dimension, {})
+    panel_html = '<div class="deep-part">'
+    for key in report_html.BLOCKS:
+        items = blocks.get(key, [])
         if items:
-            h += f'<{heading}>{escape_html(R.translate_ui("label_" + key))}</{heading}><ul>' + "".join(f"<li>{inline(i)}</li>" for i in items) + "</ul>"
-    conc = {s: bullets(card.get(f"{'Pro' if s == 'PRO' else 'Con'} concedes", "")) for s in ("PRO", "CON")}
-    if any(conc.values()):
-        h += f'<{heading}>{escape_html(S["concedes"])}</{heading}><div class="args">'
-        for s in ("PRO", "CON"):
-            items = conc[s] or [S["none"]]
-            h += (f'<div class="arg {"za" if s == "PRO" else "proti"}"><b>{escape_html(R.STRINGS[S["code"]][s])}</b><ul>'
-                  + "".join(f"<li>{inline(i)}</li>" for i in items) + "</ul></div>")
-        h += "</div>"
+            panel_html += f'<{heading}>{escape_html(report_html.translate_ui("label_" + key))}</{heading}><ul>' + "".join(f"<li>{render_inline_markdown(item)}</li>" for item in items) + "</ul>"
+    concessions = {side: bullet_texts(card.get(f"{'Pro' if side == 'PRO' else 'Con'} concedes", "")) for side in ("PRO", "CON")}
+    if any(concessions.values()):
+        panel_html += f'<{heading}>{escape_html(page_strings["concedes"])}</{heading}><div class="args">'
+        for side in ("PRO", "CON"):
+            items = concessions[side] or [page_strings["none"]]
+            panel_html += (f'<div class="arg {"za" if side == "PRO" else "proti"}"><b>{escape_html(report_html.STRINGS[page_strings["code"]][side])}</b><ul>'
+                  + "".join(f"<li>{render_inline_markdown(item)}</li>" for item in items) + "</ul></div>")
+        panel_html += "</div>"
     turns = TURN_RE.findall(card.get("Exchange", ""))
     if turns:
-        h += f'<{heading}>{escape_html(S["exchange"])} <span class="h5note">{escape_html(S["shortened"])}</span></{heading}><div class="chat">'
+        panel_html += f'<{heading}>{escape_html(page_strings["exchange"])} <span class="h5note">{escape_html(page_strings["shortened"])}</span></{heading}><div class="chat">'
         for side, stage, text in turns:
-            cls = "za" if SIDE_WORDS[side.lower()] == "PRO" else "proti"
-            h += f'<div class="bub {cls}"><span class="who">{escape_html(side)} · {escape_html(stage.strip())}</span>{inline(text)}</div>'
-        h += "</div>"
-    links = f'<a href="report{sfx}.html#dim-{slug(dim)}">{escape_html(S["full_chapter"])}</a>'
-    if has_conf:
-        links += f'<a href="report{sfx}.html#conf-{slug(dim)}">{escape_html(S["full_conf"])}</a>'
-    return h + f'<p class="deeplinks">{links}</p></div>'
+            css_class = "za" if SIDE_WORDS[side.lower()] == "PRO" else "proti"
+            panel_html += f'<div class="bub {css_class}"><span class="who">{escape_html(side)} · {escape_html(stage.strip())}</span>{render_inline_markdown(text)}</div>'
+        panel_html += "</div>"
+    links = f'<a href="report{language_suffix}.html#dim-{slug(dimension)}">{escape_html(page_strings["full_chapter"])}</a>'
+    if has_confrontation:
+        links += f'<a href="report{language_suffix}.html#conf-{slug(dimension)}">{escape_html(page_strings["full_conf"])}</a>'
+    return panel_html + f'<p class="deeplinks">{links}</p></div>'
 
 
-def details(inner: str, *, sub: str | None = None) -> str:
+def render_details(inner_html: str, *, sub_label: str | None = None) -> str:
     """Returns the HTML expandable block around the inner HTML, with a sub-label on its summary."""
-    sub = S["more_sub"] if sub is None else sub
-    return (f'<details class="deep"><summary>{escape_html(S["more"])} <span class="sum-sub">{escape_html(sub)}</span></summary>'
-            f'<div class="deep-body">{inner}</div></details>')
+    sub_label = page_strings["more_sub"] if sub_label is None else sub_label
+    return (f'<details class="deep"><summary>{escape_html(page_strings["more"])} <span class="sum-sub">{escape_html(sub_label)}</span></summary>'
+            f'<div class="deep-body">{inner_html}</div></details>')
 
 
 def check_card_balance(where: str, pro: str, con: str) -> None:
     """Records a problem when the Pro and Con texts of a card differ too much in length."""
-    a, b = words(pro), words(con)
-    if min(a, b) >= 8 and max(a, b) > 2 * min(a, b):
-        problems.append(f"BALANCE {where}: Pro {a} words, Con {b} words")
+    pro_words, con_words = words(pro), words(con)
+    if min(pro_words, con_words) >= 8 and max(pro_words, con_words) > 2 * min(pro_words, con_words):
+        problems.append(f"BALANCE {where}: Pro {pro_words} words, Con {con_words} words")
 
 
-def scale_html(text: str, top: float) -> str:
+def render_scale(text: str, full_bar_value: float) -> str:
     """Returns the HTML of one card's scale as labelled bars, with the unit under them and a text alternative.
 
     :param text: the card's ``Scale`` field: ``label value`` entries joined by "·"; an entry without a
         number is taken as the unit (the last one wins).
-    :param top: the value that fills a whole bar; a negative value draws an empty bar.
+    :param full_bar_value: the value that fills a whole bar; a negative value draws an empty bar.
     :returns: the bars' ``mc`` div, or a plain note holding the text when it has no ``label value`` entry.
     """
-    parts = [x.strip() for x in text.split("·")]
-    rows: list[tuple[str, str, float]] = []
+    entry_texts = [entry_text.strip() for entry_text in text.split("·")]
+    entries: list[tuple[str, str, float]] = []
     unit = ""
-    for x in parts:
-        m = re.match(r"^(.+?)\s+(-?[\d.,]+)$", x)
-        if m:
+    for entry_text in entry_texts:
+        match = re.match(r"^(.+?)\s+(-?[\d.,]+)$", entry_text)
+        if match:
             try:
-                rows.append((m.group(1), m.group(2), num(m.group(2))))
+                entries.append((match.group(1), match.group(2), parse_number(match.group(2))))
                 continue
             except ValueError:
                 pass
-        unit = x
-    if not rows:
-        return f'<p class="mc-none">{inline(text)}</p>'
-    bars = "".join(f'<div class="mc-row{" mf" if i else ""}"><span>{escape_html(lab)}</span>'
-                   f'<i style="--w:{max(0, v) / top * 100:.1f}%"></i><b>{escape_html(raw)}</b></div>'
-                   for i, (lab, raw, v) in enumerate(rows))
-    aria = f'{S["scale_aria"]}: ' + ", ".join(f"{lab} {raw}" for lab, raw, _ in rows) + (f" {unit}" if unit else "")
+        unit = entry_text
+    if not entries:
+        return f'<p class="mc-none">{render_inline_markdown(text)}</p>'
+    bars = "".join(f'<div class="mc-row{" mf" if index else ""}"><span>{escape_html(label)}</span>'
+                   f'<i style="--w:{max(0, value) / full_bar_value * 100:.1f}%"></i><b>{escape_html(raw_value)}</b></div>'
+                   for index, (label, raw_value, value) in enumerate(entries))
+    aria = f'{page_strings["scale_aria"]}: ' + ", ".join(f"{label} {raw_value}" for label, raw_value, _ in entries) + (f" {unit}" if unit else "")
     return f'<div class="mc" role="img" aria-label="{escape_html(aria)}">{bars}<div class="mc-u">{escape_html(unit)}</div></div>'
 
 
-def scale_max(cards: Iterable[Mapping[str, str]]) -> float:
+def largest_scale_value(cards: Iterable[Mapping[str, str]]) -> float:
     """Returns the largest scale value on the cards, or 1 when there is none."""
-    top = 0.0
-    for c in cards:
-        for x in c.get("Scale", "").split("·"):
-            m = re.match(r"^.+?\s+(-?[\d.,]+)$", x.strip())
-            if m:
+    largest = 0.0
+    for card in cards:
+        for entry_text in card.get("Scale", "").split("·"):
+            match = re.match(r"^.+?\s+(-?[\d.,]+)$", entry_text.strip())
+            if match:
                 with contextlib.suppress(ValueError):
-                    top = max(top, num(m.group(1)))
-    return top or 1
+                    largest = max(largest, parse_number(match.group(1)))
+    return largest or 1
 
 
 # ---------- the page ----------
 
-def _use_figure(fid: str, where: str, *, figs: Mapping[Any, dict[str, Any]], shown: dict[str, dict[str, Any]],
-                fig_name: str, ev: Any) -> tuple[Figure, dict[str, Any]] | tuple[None, None]:
-    f = figs.get(fid)
-    if not f:
-        problems.append(f"SHORT {where}: figure '{fid}' is not in {fig_name}")
+def _resolve_figure(figure_id: str, where: str, *, figures: Mapping[Any, dict[str, Any]], shown: dict[str, dict[str, Any]],
+                figure_file_name: str, evidence: Any) -> tuple[Figure, dict[str, Any]] | tuple[None, None]:
+    figure = figures.get(figure_id)
+    if not figure:
+        problems.append(f"SHORT {where}: figure '{figure_id}' is not in {figure_file_name}")
         return None, None
-    if fid not in shown:
-        if not R.check_figure(f, ev):
+    if figure_id not in shown:
+        if not report_html.check_figure(figure, evidence):
             return None, None
-        shown[fid] = fig_spec(f)
-    return f, shown[fid]
+        shown[figure_id] = build_figure_spec(figure)
+    return figure, shown[figure_id]
 
 
-def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path, int, int] | None:
+def build_short_report(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path, int, int] | None:
     """Write outputs/report-short[-<lang>].html; return (path, figures shown, Evidence embedded) or None."""
-    global S
-    S = dict(SUI.get(code, SUI["en"]), code=code)
-    sfx = f"-{lang}" if lang else ""
-    p = outdir / f"report-short{sfx}.md"
-    if not p.exists():
-        print(f"{p.name} missing in {outdir}: write it from templates/report-short.md first")
+    global page_strings
+    page_strings = dict(INTERFACE_STRINGS.get(code, INTERFACE_STRINGS["en"]), code=code)
+    language_suffix = f"-{lang}" if lang else ""
+    short_path = outdir / f"report-short{language_suffix}.md"
+    if not short_path.exists():
+        print(f"{short_path.name} missing in {outdir}: write it from templates/report-short.md first")
         return None
-    raw = p.read_text(encoding="utf-8")
-    problems.extend(R.numcheck.check_prose(raw, p.name, folder / "evidence"))
-    md = strip_comments(raw)
+    short_text = short_path.read_text(encoding="utf-8")
+    problems.extend(report_html.numcheck.check_prose(short_text, short_path.name, folder / "evidence"))
+    short_markdown = strip_comments(short_text)
     if lang and (outdir / "report-short.md").exists():
-        check_mirror((outdir / "report-short.md").read_text(encoding="utf-8"), md, p.name)
-    rp = outdir / f"report{sfx}.md"
-    report = rp.read_text(encoding="utf-8") if rp.exists() else ""
+        check_mirror((outdir / "report-short.md").read_text(encoding="utf-8"), short_markdown, short_path.name)
+    report_path = outdir / f"report{language_suffix}.md"
+    report = report_path.read_text(encoding="utf-8") if report_path.exists() else ""
     if not report:
-        problems.append(f"SHORT: {rp.name} missing; the 'More on this' panels need it")
-    rdims = report_dims(report)
-    has_conf = (outdir / f"confrontation{sfx}.md").exists()
+        problems.append(f"SHORT: {report_path.name} missing; the 'More on this' panels need it")
+    report_dimensions = read_report_dimensions(report)
+    has_confrontation = (outdir / f"confrontation{language_suffix}.md").exists()
 
-    ev = R.load_evidence(folder)
-    for e in ev.values():
-        if e["url"] and not re.match(r"[a-z][a-z0-9+.-]*:", e["url"], re.I):
-            e["url"] = urllib.parse.quote(os.path.relpath(folder / e["url"], outdir))
-    figs: dict[str, Figure] = {}
-    fp = folder / f"figures{sfx}.json"
-    if not fp.exists():
-        fp = folder / "figures.json"
-    if fp.exists():
+    evidence = report_html.load_evidence(folder)
+    for evidence_entry in evidence.values():
+        if evidence_entry["url"] and not re.match(r"[a-z][a-z0-9+.-]*:", evidence_entry["url"], re.I):
+            evidence_entry["url"] = urllib.parse.quote(os.path.relpath(folder / evidence_entry["url"], outdir))
+    figures: dict[str, Figure] = {}
+    figures_path = folder / f"figures{language_suffix}.json"
+    if not figures_path.exists():
+        figures_path = folder / "figures.json"
+    if figures_path.exists():
         try:
-            figs = {f.get("id"): f for f in json.loads(fp.read_text(encoding="utf-8")).get("figures", [])}
-        except json.JSONDecodeError as e:
-            problems.append(f"FIGURE {fp.name}: invalid JSON — {e}")
+            figures = {figure.get("id"): figure for figure in json.loads(figures_path.read_text(encoding="utf-8")).get("figures", [])}
+        except json.JSONDecodeError as error:
+            problems.append(f"FIGURE {figures_path.name}: invalid JSON — {error}")
     shown: dict[str, dict[str, Any]] = {}
 
-    title_m = re.search(r"^# (.+)$", md, re.M)
-    title = title_m.group(1).strip() if title_m else "Short report"
+    title_match = re.search(r"^# (.+)$", short_markdown, re.M)
+    title = title_match.group(1).strip() if title_match else "Short report"
     title = re.sub(r"^(?:Debate Report|Poročilo o razpravi): ", "", title)  # as the full Report's heading
-    pre = md[title_m.end():] if title_m else md
-    pre = pre.split("\n## ", 1)[0]
-    paras = [x.strip() for x in re.split(r"\n\s*\n", pre) if x.strip()]
-    lede = paras[0] if paras else ""
-    meta = paras[1] if len(paras) > 1 else ""
-    secs, order = sections(md)
+    preamble = short_markdown[title_match.end():] if title_match else short_markdown
+    preamble = preamble.split("\n## ", 1)[0]
+    paragraphs = [paragraph.strip() for paragraph in re.split(r"\n\s*\n", preamble) if paragraph.strip()]
+    lede = paragraphs[0] if paragraphs else ""
+    meta = paragraphs[1] if len(paragraphs) > 1 else ""
+    found_sections, order = read_sections(short_markdown)
     attached: list[str] = []  # Dimensions shown in the figures section instead of as cards
 
-    out: dict[str, str] = {}
+    html_by_section: dict[str, str] = {}
     # glance
-    if "glance" in secs:
-        head, body = secs["glance"]
+    if "glance" in found_sections:
+        head, body = found_sections["glance"]
         items = []
-        for b in bullets(body):
-            m = re.match(r"^\*\*(.+?)\*\*:\s*(.+?)\s+[—–]\s+(.+)$", b)
-            if not m:
-                problems.append(f"SHORT {head}: '{b[:60]}' is not '**label**: figure — text'")
+        for bullet in bullet_texts(body):
+            match = re.match(r"^\*\*(.+?)\*\*:\s*(.+?)\s+[—–]\s+(.+)$", bullet)
+            if not match:
+                problems.append(f"SHORT {head}: '{bullet[:60]}' is not '**label**: figure — text'")
                 continue
-            items.append(f'<div class="fig"><h3 class="lab">{inline(m.group(1))}</h3>'
-                         f'<div class="big">{nobreak(inline(m.group(2)))}</div><p>{inline(m.group(3))}</p></div>')
+            items.append(f'<div class="fig"><h3 class="lab">{render_inline_markdown(match.group(1))}</h3>'
+                         f'<div class="big">{add_non_breaking_spaces(render_inline_markdown(match.group(2)))}</div><p>{render_inline_markdown(match.group(3))}</p></div>')
         if len(items) != 4:
             problems.append(f"SHORT {head}: {len(items)} items; the template asks for four")
-        out["glance"] = (f'<section id="glance" aria-labelledby="h-glance"><h2 id="h-glance" class="vh">{escape_html(head)}</h2>'
+        html_by_section["glance"] = (f'<section id="glance" aria-labelledby="h-glance"><h2 id="h-glance" class="vh">{escape_html(head)}</h2>'
                          f'<div class="figs">{"".join(items)}</div></section>')
     # key figures
-    if "figures" in secs:
-        head, body = secs["figures"]
+    if "figures" in found_sections:
+        head, body = found_sections["figures"]
         lead_text = body.split("\n### ", 1)[0]
-        h = f'<section id="figures"><h2>{escape_html(head)}</h2>' + "".join(
-            f'<p class="sub">{inline(x)}</p>' for x in re.split(r"\n\s*\n", lead_text) if x.strip())
-        deep_dims = []
-        for m in re.finditer(r"^### (.+?)\n(.*?)(?=^### |\Z)", body, re.S | re.M):
-            fid, fl = m.group(1).strip(), fields(m.group(2))
-            f, spec = _use_figure(fid, head, figs=figs, shown=shown, fig_name=fp.name, ev=ev)
-            if fl.get("Dimension"):
-                deep_dims.append(fl["Dimension"])
-            if not f:
+        section_html = f'<section id="figures"><h2>{escape_html(head)}</h2>' + "".join(
+            f'<p class="sub">{render_inline_markdown(paragraph)}</p>' for paragraph in re.split(r"\n\s*\n", lead_text) if paragraph.strip())
+        deep_dimensions = []
+        for match in re.finditer(r"^### (.+?)\n(.*?)(?=^### |\Z)", body, re.S | re.M):
+            figure_id, figure_fields = match.group(1).strip(), read_fields(match.group(2))
+            figure, spec = _resolve_figure(figure_id, head, figures=figures, shown=shown, figure_file_name=figures_path.name, evidence=evidence)
+            if figure_fields.get("Dimension"):
+                deep_dimensions.append(figure_fields["Dimension"])
+            if not figure:
                 continue
             pins = pinned_sides(spec)
-            notes = "".join(note(s, fl[k], s in pins) for s, k in (("PRO", "Pro"), ("CON", "Con")) if fl.get(k))
-            if fl.get("Pro") and fl.get("Con"):
-                check_card_balance(f"{head} / {fid}", fl["Pro"], fl["Con"])
-            h += (f'<div class="story{"" if notes else " single"}">{figure_block(f, spec)}'
+            notes = "".join(render_note(side, figure_fields[label], side in pins) for side, label in (("PRO", "Pro"), ("CON", "Con")) if figure_fields.get(label))
+            if figure_fields.get("Pro") and figure_fields.get("Con"):
+                check_card_balance(f"{head} / {figure_id}", figure_fields["Pro"], figure_fields["Con"])
+            section_html += (f'<div class="story{"" if notes else " single"}">{render_figure(figure, spec)}'
                   + (f'<aside class="pins">{notes}</aside>' if notes else "") + "</div>")
-        for d in deep_dims:
-            if d not in rdims:
-                problems.append(f"SHORT {head}: Dimension '{d}' is not a '### ' heading in Section 2 of {rp.name}")
+        for dimension in deep_dimensions:
+            if dimension not in report_dimensions:
+                problems.append(f"SHORT {head}: Dimension '{dimension}' is not a '### ' heading in Section 2 of {report_path.name}")
                 continue
-            attached.append(d)
-            h += f'<div class="deep-solo" id="d-{slug(d)}">' + details(deep_panel(d, rdims, {}, sfx, has_conf, heading="h3"), sub=d) + "</div>"
-        out["figures"] = h + "</section>"
+            attached.append(dimension)
+            section_html += f'<div class="deep-solo" id="d-{slug(dimension)}">' + render_details(render_deep_panel(dimension, report_dimensions, {}, language_suffix, has_confrontation, heading="h3"), sub_label=dimension) + "</div>"
+        html_by_section["figures"] = section_html + "</section>"
     # dimension cards (read before the strength section, which links to them)
     cards = []
-    if "dimensions" in secs:
-        head, body = secs["dimensions"]
+    if "dimensions" in found_sections:
+        head, body = found_sections["dimensions"]
         lead_text = body.split("\n### ", 1)[0]
-        for m in re.finditer(r"^### (.+?)\n(.*?)(?=^### |\Z)", body, re.S | re.M):
-            cards.append(dict(fields(m.group(2)), dim=m.group(1).strip()))
-    card_dims = [c["dim"] for c in cards]
-    for d in card_dims:
-        if rdims and d not in rdims:
-            problems.append(f"SHORT card '{d}': not a '### ' heading in Section 2 of {rp.name}")
-        if card_dims.count(d) > 1:
-            problems.append(f"SHORT card '{d}': appears {card_dims.count(d)} times")
-    for d in rdims:
-        if d not in card_dims and d not in attached:
-            problems.append(f"SHORT: Dimension '{d}' has no card and is not attached to the figures section")
-    anchor = {d: f"d-{slug(d)}" for d in card_dims + attached}
+        for match in re.finditer(r"^### (.+?)\n(.*?)(?=^### |\Z)", body, re.S | re.M):
+            cards.append(dict(read_fields(match.group(2)), dim=match.group(1).strip()))
+    card_dimensions = [card["dim"] for card in cards]
+    for dimension in card_dimensions:
+        if report_dimensions and dimension not in report_dimensions:
+            problems.append(f"SHORT card '{dimension}': not a '### ' heading in Section 2 of {report_path.name}")
+        if card_dimensions.count(dimension) > 1:
+            problems.append(f"SHORT card '{dimension}': appears {card_dimensions.count(dimension)} times")
+    for dimension in report_dimensions:
+        if dimension not in card_dimensions and dimension not in attached:
+            problems.append(f"SHORT: Dimension '{dimension}' has no card and is not attached to the figures section")
+    card_anchors = {dimension: f"d-{slug(dimension)}" for dimension in card_dimensions + attached}
     # strength + unit chart
-    if "strength" in secs:
-        head, body = secs["strength"]
-        fl = fields(body)
+    if "strength" in found_sections:
+        head, body = found_sections["strength"]
+        strength_fields = read_fields(body)
         rest = FIELD_RE.sub("", body)
-        lead = [x.strip() for x in re.split(r"\n\s*\n", rest) if x.strip() and not x.strip().startswith(("-", "*"))]
-        qs = []
-        for d, parts in rdims.items():
-            for b in parts.get("Open questions", []):
-                st_m = re.search(R.STATUS_MARK, b)
-                if st_m:
-                    q = re.match(r"^\*\*(.+?)\*\*", b)
-                    qs.append((R.STATUS_WORDS[st_m.group(1)], q.group(1) if q else b[:80], d))
-        n = len(qs)
-        groups = ""
-        if n:
-            opn = [q for q in qs if q[0] == "unsettled"]
-            groups += (f'<div class="ugroup open"><div class="uhead"><b>{len(opn)}</b> {escape_html(S["groups"]["unsettled"])}</div>'
-                       f'<div class="ucells">' + '<i class="u open"></i>' * len(opn) + "</div></div>")
-            for st in ("settled", "leaning Pro", "leaning Con"):
-                g = [q for q in qs if q[0] == st]
-                if not g:
+        lead_paragraphs = [paragraph.strip() for paragraph in re.split(r"\n\s*\n", rest) if paragraph.strip() and not paragraph.strip().startswith(("-", "*"))]
+        questions = []
+        for dimension, parts in report_dimensions.items():
+            for bullet in parts.get("Open questions", []):
+                status_match = re.search(report_html.STATUS_MARK, bullet)
+                if status_match:
+                    question = re.match(r"^\*\*(.+?)\*\*", bullet)
+                    questions.append((report_html.STATUS_WORDS[status_match.group(1)], question.group(1) if question else bullet[:80], dimension))
+        question_count = len(questions)
+        groups_html = ""
+        if question_count:
+            unsettled_questions = [question for question in questions if question[0] == "unsettled"]
+            groups_html += (f'<div class="ugroup open"><div class="uhead"><b>{len(unsettled_questions)}</b> {escape_html(page_strings["groups"]["unsettled"])}</div>'
+                       f'<div class="ucells">' + '<i class="u open"></i>' * len(unsettled_questions) + "</div></div>")
+            for status in ("settled", "leaning Pro", "leaning Con"):
+                status_questions = [question for question in questions if question[0] == status]
+                if not status_questions:
                     continue
-                uq_items = "".join(f'<li><i class="u {CHIP_CLASS[st]}" aria-hidden="true"></i>'
-                                + (f'<a href="#{anchor[d]}">{inline(q, chips=False)}</a>' if d in anchor else inline(q, chips=False)) + "</li>"
-                                for _, q, d in g)
-                groups += (f'<div class="ugroup"><div class="uhead"><b>{len(g)}</b> {escape_html(S["groups"][st])}</div>'
-                           f'<ul class="uq">{uq_items}</ul></div>')
-        counts = ", ".join(f'{sum(1 for q in qs if q[0] == st)} {S["groups"][st]}' for st in ("settled", "leaning Pro", "leaning Con", "unsettled"))
-        units = (f'<figure class="units" aria-label="{escape_html(S["status_title"].format(n=n))}: {escape_html(counts)}">'
-                 f'<figcaption><b>{escape_html(S["status_title"].format(n=n))}</b></figcaption><div class="urow">{groups}</div></figure>') if n else ""
-        cols = ""
-        for s, k in (("PRO", "Pro"), ("CON", "Con")):
-            if not fl.get(k):
-                problems.append(f"SHORT {head}: no **{k}** list")
-            cols += (f'<div class="col {"za" if s == "PRO" else "proti"}"><h3>{escape_html(S["stronger"][s])}</h3><ul>'
-                     + "".join(f"<li>{inline(b)}</li>" for b in bullets(fl.get(k, ""))) + "</ul></div>")
-        sub = f'<p class="sub">{inline(lead[0])}</p>' if lead else ""
-        fine = "".join(f'<p class="fine">{inline(x)}</p>' for x in lead[1:])
-        out["strength"] = f'<section id="strength"><h2>{escape_html(head)}</h2>{sub}{units}<div class="pair">{cols}</div>{fine}</section>'
+                question_items_html = "".join(f'<li><i class="u {CHIP_CLASS[status]}" aria-hidden="true"></i>'
+                                + (f'<a href="#{card_anchors[dimension]}">{render_inline_markdown(question, chips=False)}</a>' if dimension in card_anchors else render_inline_markdown(question, chips=False)) + "</li>"
+                                for _, question, dimension in status_questions)
+                groups_html += (f'<div class="ugroup"><div class="uhead"><b>{len(status_questions)}</b> {escape_html(page_strings["groups"][status])}</div>'
+                           f'<ul class="uq">{question_items_html}</ul></div>')
+        counts = ", ".join(f'{sum(1 for question in questions if question[0] == status)} {page_strings["groups"][status]}' for status in ("settled", "leaning Pro", "leaning Con", "unsettled"))
+        unit_chart_html = (f'<figure class="units" aria-label="{escape_html(page_strings["status_title"].format(n=question_count))}: {escape_html(counts)}">'
+                 f'<figcaption><b>{escape_html(page_strings["status_title"].format(n=question_count))}</b></figcaption><div class="urow">{groups_html}</div></figure>') if question_count else ""
+        columns_html = ""
+        for side, label in (("PRO", "Pro"), ("CON", "Con")):
+            if not strength_fields.get(label):
+                problems.append(f"SHORT {head}: no **{label}** list")
+            columns_html += (f'<div class="col {"za" if side == "PRO" else "proti"}"><h3>{escape_html(page_strings["stronger"][side])}</h3><ul>'
+                     + "".join(f"<li>{render_inline_markdown(bullet)}</li>" for bullet in bullet_texts(strength_fields.get(label, ""))) + "</ul></div>")
+        lead_html = f'<p class="sub">{render_inline_markdown(lead_paragraphs[0])}</p>' if lead_paragraphs else ""
+        fine_print_html = "".join(f'<p class="fine">{render_inline_markdown(paragraph)}</p>' for paragraph in lead_paragraphs[1:])
+        html_by_section["strength"] = f'<section id="strength"><h2>{escape_html(head)}</h2>{lead_html}{unit_chart_html}<div class="pair">{columns_html}</div>{fine_print_html}</section>'
     # dimensions
-    if "dimensions" in secs:
-        head, body = secs["dimensions"]
-        lead = [x.strip() for x in re.split(r"\n\s*\n", body.split("\n### ", 1)[0]) if x.strip()]
-        top = scale_max(cards)
-        h = (f'<section id="dimensions"><h2>{escape_html(head)}</h2>' + "".join(f'<p class="sub">{inline(x)}</p>' for x in lead)
+    if "dimensions" in found_sections:
+        head, body = found_sections["dimensions"]
+        lead_paragraphs = [paragraph.strip() for paragraph in re.split(r"\n\s*\n", body.split("\n### ", 1)[0]) if paragraph.strip()]
+        largest_scale = largest_scale_value(cards)
+        section_html = (f'<section id="dimensions"><h2>{escape_html(head)}</h2>' + "".join(f'<p class="sub">{render_inline_markdown(paragraph)}</p>' for paragraph in lead_paragraphs)
              + f'<div class="toolbar"><button type="button" class="openall" id="openAll" aria-pressed="false"'
-               f' data-open-label="{escape_html(S["open_all"])}" data-close-label="{escape_html(S["close_all"])}">{escape_html(S["open_all"])}</button></div>')
+               f' data-open-label="{escape_html(page_strings["open_all"])}" data-close-label="{escape_html(page_strings["close_all"])}">{escape_html(page_strings["open_all"])}</button></div>')
         group = None
-        for c in cards:
-            d = c["dim"]
-            for k in ("Changes", "Pro", "Con"):
-                if not c.get(k):
-                    problems.append(f"SHORT card '{d}': no **{k}**")
-            if c.get("Pro") and c.get("Con"):
-                check_card_balance(f"card '{d}'", c["Pro"], c["Con"])
-            sides = [SIDE_WORDS[t[0].lower()] for t in TURN_RE.findall(c.get("Exchange", ""))]
+        for card in cards:
+            dimension = card["dim"]
+            for label in ("Changes", "Pro", "Con"):
+                if not card.get(label):
+                    problems.append(f"SHORT card '{dimension}': no **{label}**")
+            if card.get("Pro") and card.get("Con"):
+                check_card_balance(f"card '{dimension}'", card["Pro"], card["Con"])
+            sides = [SIDE_WORDS[turn[0].lower()] for turn in TURN_RE.findall(card.get("Exchange", ""))]
             if sides and abs(sides.count("PRO") - sides.count("CON")) > 1:
-                problems.append(f"BALANCE card '{d}': Exchange has {sides.count('PRO')} Pro and {sides.count('CON')} Con turns")
-            bad = [ln for ln in bullets(c.get("Exchange", "")) if not TURN_RE.match("- " + ln)]
-            for ln in bad:
-                problems.append(f"SHORT card '{d}': Exchange line '{ln[:50]}' is not '- **<Side> · <Stage>**: text'")
-            if c.get("Group") and c["Group"] != group:
-                group = c["Group"]
-                h += f'<div class="group-h"><h3>{inline(group)}</h3></div>'
-            spec, fig = None, ""
-            if c.get("Figure"):
-                f, spec = _use_figure(c["Figure"], f"card '{d}'", figs=figs, shown=shown, fig_name=fp.name, ev=ev)
-                if f:
-                    fig = figure_block(f, spec)
+                problems.append(f"BALANCE card '{dimension}': Exchange has {sides.count('PRO')} Pro and {sides.count('CON')} Con turns")
+            malformed_lines = [line for line in bullet_texts(card.get("Exchange", "")) if not TURN_RE.match("- " + line)]
+            for line in malformed_lines:
+                problems.append(f"SHORT card '{dimension}': Exchange line '{line[:50]}' is not '- **<Side> · <Stage>**: text'")
+            if card.get("Group") and card["Group"] != group:
+                group = card["Group"]
+                section_html += f'<div class="group-h"><h3>{render_inline_markdown(group)}</h3></div>'
+            spec, figure_html = None, ""
+            if card.get("Figure"):
+                figure, spec = _resolve_figure(card["Figure"], f"card '{dimension}'", figures=figures, shown=shown, figure_file_name=figures_path.name, evidence=evidence)
+                if figure:
+                    figure_html = render_figure(figure, spec)
             pins = pinned_sides(spec)
-            name = c.get("Name") or d
-            prov = f'<span class="art">{inline(c["Provisions"])}</span>' if c.get("Provisions") else ""
-            meta_col = f'<h3>{inline(name)}{prov}</h3>' + (scale_html(c["Scale"], top) if c.get("Scale") else "")
-            main = f'<p class="what">{inline(c.get("Changes", ""))}</p>' + fig
-            if c.get("Key fact"):
-                main += f'<p class="fact">{inline(c["Key fact"])}</p>'
-            if c.get("Key question"):
-                kq = c["Key question"]
-                m = re.match(r"^(.*?)\s*" + R.STATUS_MARK + r"\s*[—–-]?\s*(.*)$", kq, re.S)
-                if m:
-                    main += (f'<div class="q"><div><span class="qq">{inline(m.group(1))}</span>{chip(R.STATUS_WORDS[m.group(2)])}</div>'
-                             + (f'<p class="qa">{inline(m.group(3))}</p>' if m.group(3).strip() else "") + "</div>")
+            card_name = card.get("Name") or dimension
+            provisions_html = f'<span class="art">{render_inline_markdown(card["Provisions"])}</span>' if card.get("Provisions") else ""
+            meta_column_html = f'<h3>{render_inline_markdown(card_name)}{provisions_html}</h3>' + (render_scale(card["Scale"], largest_scale) if card.get("Scale") else "")
+            card_main_html = f'<p class="what">{render_inline_markdown(card.get("Changes", ""))}</p>' + figure_html
+            if card.get("Key fact"):
+                card_main_html += f'<p class="fact">{render_inline_markdown(card["Key fact"])}</p>'
+            if card.get("Key question"):
+                key_question = card["Key question"]
+                match = re.match(r"^(.*?)\s*" + report_html.STATUS_MARK + r"\s*[—–-]?\s*(.*)$", key_question, re.S)
+                if match:
+                    card_main_html += (f'<div class="q"><div><span class="qq">{render_inline_markdown(match.group(1))}</span>{render_status_chip(report_html.STATUS_WORDS[match.group(2)])}</div>'
+                             + (f'<p class="qa">{render_inline_markdown(match.group(3))}</p>' if match.group(3).strip() else "") + "</div>")
                 else:
-                    problems.append(f"SHORT card '{d}': Key question has no '· Status: …' marker")
-                    main += f'<div class="q"><div><span class="qq">{inline(kq)}</span></div></div>'
-            notes = "".join(note(s, c[k], s in pins) for s, k in (("PRO", "Pro"), ("CON", "Con")) if c.get(k))
-            h += (f'<article class="m" id="d-{slug(d)}"><div class="m-meta">{meta_col}</div><div class="m-main">{main}</div>'
-                  f'<div class="m-notes">{notes}</div>{details(deep_panel(d, rdims, c, sfx, has_conf))}</article>')
-        out["dimensions"] = h + "</section>"
+                    problems.append(f"SHORT card '{dimension}': Key question has no '· Status: …' marker")
+                    card_main_html += f'<div class="q"><div><span class="qq">{render_inline_markdown(key_question)}</span></div></div>'
+            notes = "".join(render_note(side, card[label], side in pins) for side, label in (("PRO", "Pro"), ("CON", "Con")) if card.get(label))
+            section_html += (f'<article class="m" id="d-{slug(dimension)}"><div class="m-meta">{meta_column_html}</div><div class="m-main">{card_main_html}</div>'
+                  f'<div class="m-notes">{notes}</div>{render_details(render_deep_panel(dimension, report_dimensions, card, language_suffix, has_confrontation))}</article>')
+        html_by_section["dimensions"] = section_html + "</section>"
     # values
-    if "values" in secs:
-        head, body = secs["values"]
-        rows = [r for r in re.findall(r"^\|(.+)\|\s*$", body, re.M)]
-        cells = [[x.strip() for x in r.split("|")] for r in rows]
-        cells = [r for r in cells if not all(re.fullmatch(r":?-{3,}:?", x) for x in r)]
-        lead = [x.strip() for x in re.split(r"\n\s*\n", body) if x.strip() and not x.strip().startswith("|")]
-        if not cells or any(len(r) != 3 for r in cells):
+    if "values" in found_sections:
+        head, body = found_sections["values"]
+        table_lines = [line for line in re.findall(r"^\|(.+)\|\s*$", body, re.M)]
+        cells = [[cell.strip() for cell in row.split("|")] for row in table_lines]
+        cells = [row for row in cells if not all(re.fullmatch(r":?-{3,}:?", cell) for cell in row)]
+        lead_paragraphs = [paragraph.strip() for paragraph in re.split(r"\n\s*\n", body) if paragraph.strip() and not paragraph.strip().startswith("|")]
+        if not cells or any(len(row) != 3 for row in cells):
             problems.append(f"SHORT {head}: the table needs three columns: Pro | area | Con")
-            cells = [r for r in cells if len(r) == 3]
-        thead, tbody = (cells[0], cells[1:]) if cells else (["", "", ""], [])
-        trs = "".join(f'<tr><td class="za">{inline(z)}</td><th class="topic" scope="row">{inline(t)}</th><td class="proti">{inline(p)}</td></tr>'
-                      for z, t, p in tbody)
-        out["values"] = (f'<section id="values"><h2>{escape_html(head)}</h2>' + "".join(f'<p class="sub">{inline(x)}</p>' for x in lead)
-                         + f'<table class="values"><thead><tr><th class="za" scope="col">{inline(thead[0])}</th>'
-                           f'<th class="topic" scope="col">{inline(thead[1])}</th><th class="proti" scope="col">{inline(thead[2])}</th></tr></thead>'
-                           f'<tbody>{trs}</tbody></table></section>')
+            cells = [row for row in cells if len(row) == 3]
+        table_head, table_body = (cells[0], cells[1:]) if cells else (["", "", ""], [])
+        table_rows_html = "".join(f'<tr><td class="za">{render_inline_markdown(pro_cell)}</td><th class="topic" scope="row">{render_inline_markdown(area_cell)}</th><td class="proti">{render_inline_markdown(con_cell)}</td></tr>'
+                      for pro_cell, area_cell, con_cell in table_body)
+        html_by_section["values"] = (f'<section id="values"><h2>{escape_html(head)}</h2>' + "".join(f'<p class="sub">{render_inline_markdown(paragraph)}</p>' for paragraph in lead_paragraphs)
+                         + f'<table class="values"><thead><tr><th class="za" scope="col">{render_inline_markdown(table_head[0])}</th>'
+                           f'<th class="topic" scope="col">{render_inline_markdown(table_head[1])}</th><th class="proti" scope="col">{render_inline_markdown(table_head[2])}</th></tr></thead>'
+                           f'<tbody>{table_rows_html}</tbody></table></section>')
     # unknowns
-    if "unknowns" in secs:
-        head, body = secs["unknowns"]
+    if "unknowns" in found_sections:
+        head, body = found_sections["unknowns"]
         items = re.findall(r"^\s*\d+\.\s+(.+)$", body, re.M)
-        lead = [x.strip() for x in re.split(r"\n\s*\n", body) if x.strip() and not re.match(r"\d+\.", x.strip())]
-        lis = ""
-        for it in items:
-            m = re.match(r"^\*\*(.+?)\*\*:?\s*(.*)$", it)
-            lis += (f"<li><b>{inline(m.group(1))}</b><span>{inline(m.group(2))}</span></li>" if m else f"<li><span>{inline(it)}</span></li>")
-        out["unknowns"] = (f'<section id="unknowns"><h2>{escape_html(head)}</h2>' + "".join(f'<p class="sub">{inline(x)}</p>' for x in lead)
-                           + f'<ol class="unknown">{lis}</ol></section>')
+        lead_paragraphs = [paragraph.strip() for paragraph in re.split(r"\n\s*\n", body) if paragraph.strip() and not re.match(r"\d+\.", paragraph.strip())]
+        list_items_html = ""
+        for item in items:
+            match = re.match(r"^\*\*(.+?)\*\*:?\s*(.*)$", item)
+            list_items_html += (f"<li><b>{render_inline_markdown(match.group(1))}</b><span>{render_inline_markdown(match.group(2))}</span></li>" if match else f"<li><span>{render_inline_markdown(item)}</span></li>")
+        html_by_section["unknowns"] = (f'<section id="unknowns"><h2>{escape_html(head)}</h2>' + "".join(f'<p class="sub">{render_inline_markdown(paragraph)}</p>' for paragraph in lead_paragraphs)
+                           + f'<ol class="unknown">{list_items_html}</ol></section>')
 
-    main_html = "\n".join(out[k] for k in order if k in out)
-    nav = "".join(f'<a href="#{k}">{escape_html(secs[k][0])}</a>' for k in order if k in out)
-    brand = title.split(":", 1)[0] if ":" in title and len(title.split(":", 1)[0]) <= 30 else S["brand"]
-    sub = f' <span>{escape_html(S["brand"].lower())}</span>' if brand != S["brand"] else ""
-    first = next((k for k in order if k in out), "glance")
+    main_html = "\n".join(html_by_section[section_key] for section_key in order if section_key in html_by_section)
+    navigation_html = "".join(f'<a href="#{section_key}">{escape_html(found_sections[section_key][0])}</a>' for section_key in order if section_key in html_by_section)
+    brand = title.split(":", 1)[0] if ":" in title and len(title.split(":", 1)[0]) <= 30 else page_strings["brand"]
+    brand_suffix_html = f' <span>{escape_html(page_strings["brand"].lower())}</span>' if brand != page_strings["brand"] else ""
+    first = next((section_key for section_key in order if section_key in html_by_section), "glance")
 
     # Evidence the page cites: checked, then embedded for the source panel
-    cited = sorted(set(re.findall(rf"evidence/({R.EID})\.md", main_html)))
-    for i in cited:
-        if i not in ev:
-            problems.append(f"SHORT: {i} is cited but has no Evidence file")
-        elif ev[i]["audit"] == "failed":
-            problems.append(f"SHORT: {i} failed the Audit; take it out")
-        elif ev[i]["audit"] == "not audited":
-            problems.append(f"SHORT: {i} was never audited")
-    keep: dict[str, dict[str, Any]] = {}
-    for i in cited:
-        if i in ev:
-            entry = ev[i]
+    cited_ids = sorted(set(re.findall(rf"evidence/({report_html.EVIDENCE_ID_PATTERN})\.md", main_html)))
+    for evidence_id in cited_ids:
+        if evidence_id not in evidence:
+            problems.append(f"SHORT: {evidence_id} is cited but has no Evidence file")
+        elif evidence[evidence_id]["audit"] == "failed":
+            problems.append(f"SHORT: {evidence_id} failed the Audit; take it out")
+        elif evidence[evidence_id]["audit"] == "not audited":
+            problems.append(f"SHORT: {evidence_id} was never audited")
+    cited_evidence: dict[str, dict[str, Any]] = {}
+    for evidence_id in cited_ids:
+        if evidence_id in evidence:
+            entry = evidence[evidence_id]
             quote_text = entry["quote"] if len(entry["quote"]) <= 1500 else entry["quote"][:1500].rsplit(" ", 1)[0] + " …"
-            keep[i] = {"title": entry["title"], "publisher": entry["publisher"], "published": entry["published"], "url": entry["url"],
+            cited_evidence[evidence_id] = {"title": entry["title"], "publisher": entry["publisher"], "published": entry["published"], "url": entry["url"],
                        "quote": quote_text, "translation": entry["translation"][:1500], "tier": entry["tier"], "audit": entry["audit"],
                        "cherry": entry["cherry"]}
-    ui = dict(S["drawer"], closer_pro=S["closer"]["PRO"], closer_con=S["closer"]["CON"], tiers=R.STRINGS[code]["tier_names"], dec="," if code == "sl" else ".",
-              thou="." if code == "sl" else ",", evdir=R.EVDIR)
-    jdump = lambda o: json.dumps(o, ensure_ascii=False).replace("</", "<\\/")  # noqa: E731
+    script_strings = dict(page_strings["drawer"], closer_pro=page_strings["closer"]["PRO"], closer_con=page_strings["closer"]["CON"], tiers=report_html.STRINGS[code]["tier_names"], dec="," if code == "sl" else ".",
+              thou="." if code == "sl" else ",", evdir=report_html.EVIDENCE_FOLDER)
+    dump_json = lambda value: json.dumps(value, ensure_ascii=False).replace("</", "<\\/")  # noqa: E731
     css = (ASSETS / "fonts.css").read_text(encoding="utf-8") + CSS
     page = f"""<!doctype html>
 <html lang="{escape_html(code)}">
@@ -675,32 +675,32 @@ def build(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path
 <style>{css}</style>
 </head>
 <body>
-<a class="skip" href="#{first}">{escape_html(S["skip"])}</a>
-<nav class="toc" aria-label="{escape_html(S["nav"])}"><div class="toc-in">
-<a class="brand" href="#top">{escape_html(brand)}{sub}</a>
-<div class="toc-links">{nav}</div>
+<a class="skip" href="#{first}">{escape_html(page_strings["skip"])}</a>
+<nav class="toc" aria-label="{escape_html(page_strings["nav"])}"><div class="toc-in">
+<a class="brand" href="#top">{escape_html(brand)}{brand_suffix_html}</a>
+<div class="toc-links">{navigation_html}</div>
 </div></nav>
 <header class="top" id="top">
-<h1>{inline(title, chips=False)}</h1>
-<p class="lede">{inline(lede)}</p>
-<div class="meta">{inline(meta)} · {escape_html(S["full_text"])} <a href="report{sfx}.html">{escape_html(S["full"])}</a><span class="hint">{escape_html(S["hint"])}</span></div>
-<p class="notice">{escape_html(S["notice"])}</p>
+<h1>{render_inline_markdown(title, chips=False)}</h1>
+<p class="lede">{render_inline_markdown(lede)}</p>
+<div class="meta">{render_inline_markdown(meta)} · {escape_html(page_strings["full_text"])} <a href="report{language_suffix}.html">{escape_html(page_strings["full"])}</a><span class="hint">{escape_html(page_strings["hint"])}</span></div>
+<p class="notice">{escape_html(page_strings["notice"])}</p>
 </header>
 <main>
 {main_html}
 </main>
-<footer><p>{escape_html(S["footer"])} <a href="report{sfx}.html#methodology">{escape_html(S["method"])}</a>.</p></footer>
+<footer><p>{escape_html(page_strings["footer"])} <a href="report{language_suffix}.html#methodology">{escape_html(page_strings["method"])}</a>.</p></footer>
 <dialog class="drawer" id="evd" aria-labelledby="evdTitle"><div class="dr-in" id="evdIn"></div></dialog>
-<script type="application/json" id="evdata">{jdump(keep)}</script>
-<script type="application/json" id="figdata">{jdump(shown)}</script>
-<script type="application/json" id="uidata">{jdump(ui)}</script>
+<script type="application/json" id="evdata">{dump_json(cited_evidence)}</script>
+<script type="application/json" id="figdata">{dump_json(shown)}</script>
+<script type="application/json" id="uidata">{dump_json(script_strings)}</script>
 <script>{JS}</script>
 </body>
 </html>
 """
-    outp = outdir / f"report-short{sfx}.html"
-    outp.write_text(page, encoding="utf-8")
-    return outp, len(shown), len(keep)
+    output_path = outdir / f"report-short{language_suffix}.html"
+    output_path.write_text(page, encoding="utf-8")
+    return output_path, len(shown), len(cited_evidence)
 
 
 def main(args: list[str]) -> None:
@@ -714,20 +714,20 @@ def main(args: list[str]) -> None:
         i = args.index("--lang")
         lang = args[i + 1].lower()
         del args[i:i + 2]
-    folder, outdir = R.layout(Path(args[0]))
-    R.EVDIR = urllib.parse.quote(os.path.relpath(folder / "evidence", outdir))
-    _, _, report_lang = R.read_motion(folder, lang=lang)
-    code = lang or R.LANG_NAMES.get(report_lang.lower(), "en" if not report_lang else None)
-    if code not in SUI:
+    folder, outdir = report_html.layout(Path(args[0]))
+    report_html.EVIDENCE_FOLDER = urllib.parse.quote(os.path.relpath(folder / "evidence", outdir))
+    _, _, report_lang = report_html.read_motion(folder, lang=lang)
+    code = lang or report_html.LANG_NAMES.get(report_lang.lower(), "en" if not report_lang else None)
+    if code not in INTERFACE_STRINGS:
         problems.append(f"LANG {lang or report_lang}: no interface strings for the short report; using English")
         code = "en"
-    R.UI = R.STRINGS.get(code, R.STRINGS["en"])
-    res = build(folder, outdir, lang, code)
-    for p in R.problems + problems:
-        print(p)
-    if res:
-        outp, nf, ne = res
-        print(f"{outp.name} written: {nf} figures, {ne} Evidence embedded")
+    report_html.UI = report_html.STRINGS.get(code, report_html.STRINGS["en"])
+    result = build_short_report(folder, outdir, lang, code)
+    for problem in report_html.problems + problems:
+        print(problem)
+    if result:
+        output_path, figure_count, evidence_count = result
+        print(f"{output_path.name} written: {figure_count} figures, {evidence_count} Evidence embedded")
 
 
 CSS = r"""

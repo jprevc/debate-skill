@@ -34,13 +34,13 @@ class Unparsed(Exception):
     """An amending article lawdiff can't apply; it is shown as both full texts."""
 
 
-def _art(num: str) -> str:
-    return num if "." in num else num + "."
+def _with_trailing_dot(number: str) -> str:
+    return number if "." in number else number + "."
 
 
-def one_line(s: str) -> str:
+def one_line(text: str) -> str:
     """Returns the text with every run of whitespace collapsed to one space."""
-    return re.sub(r"\s+", " ", s).strip()
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def strip_act_citation(body: str) -> str:
@@ -51,26 +51,26 @@ def strip_act_citation(body: str) -> str:
 def law_articles(lines: list[str]) -> dict[str, Any]:
     """{'2.': {'num', 'title', 'paras'}} from a PIS consolidated text: each article's first appearance, up to the
     amending acts' provisions. A paragraph starts with (n); bullets and table rows join the paragraph above."""
-    arts: dict[str, Any] = {}
-    cur = None
-    for ln in lines:
-        if AMENDING_ACT.match(ln):
+    articles: dict[str, Any] = {}
+    current_article = None
+    for line in lines:
+        if AMENDING_ACT.match(line):
             break
-        m = ARTICLE_HEAD.match(ln)
-        if m:
-            cur = None if m[1] in arts else arts.setdefault(m[1], {"num": m[1], "title": "", "paras": []})
+        match = ARTICLE_HEAD.match(line)
+        if match:
+            current_article = None if match[1] in articles else articles.setdefault(match[1], {"num": match[1], "title": "", "paras": []})
             continue
-        if cur is None or LAW_NOISE.match(ln):
+        if current_article is None or LAW_NOISE.match(line):
             continue
-        if re.match(r"^[IVXLC]+\.( |$)|.*\bpoglavje:", ln):
+        if re.match(r"^[IVXLC]+\.( |$)|.*\bpoglavje:", line):
             continue  # a chapter heading between articles
-        if ln.startswith("(") and not re.match(r"^\(\d+\) ", ln) and not cur["title"] and not cur["paras"]:
-            cur["title"] = ln
-        elif re.match(r"^\(\d+\) ", ln) or not cur["paras"]:
-            cur["paras"].append(ln)
+        if line.startswith("(") and not re.match(r"^\(\d+\) ", line) and not current_article["title"] and not current_article["paras"]:
+            current_article["title"] = line
+        elif re.match(r"^\(\d+\) ", line) or not current_article["paras"]:
+            current_article["paras"].append(line)
         else:
-            cur["paras"][-1] += " " + ln
-    return arts
+            current_article["paras"][-1] += " " + line
+    return articles
 
 
 def bill_articles(lines: list[str]) -> list[tuple[str, str]]:
@@ -78,21 +78,21 @@ def bill_articles(lines: list[str]) -> list[tuple[str, str]]:
     (a PDF extract may run it on after the previous paragraph's text)."""
     text = "\n".join(lines)
     heads = []
-    for m in re.finditer(rf"(?:(?<=\n)|(?<=^)|(?<=[.:«] )|(?<=[A-ZČŠŽ] ))({ARTICLE_NUM}) člen(?=\n|$)", text):
-        before = text[:m.start()]
+    for match in re.finditer(rf"(?:(?<=\n)|(?<=^)|(?<=[.:«] )|(?<=[A-ZČŠŽ] ))({ARTICLE_NUM}) člen(?=\n|$)", text):
+        before = text[:match.start()]
         if before.count("»") <= before.count("«"):
-            heads.append(m)
-    bodies = [text[m.end():(heads[k + 1].start() if k + 1 < len(heads) else len(text))] for k, m in enumerate(heads)]
+            heads.append(match)
+    bodies = [text[match.end():(heads[index + 1].start() if index + 1 < len(heads) else len(text))] for index, match in enumerate(heads)]
     # a part or section heading ("TRETJI DEL", "2. ZAKON O DAVKIH") closes the body of the article before it
     tail = re.compile(r"(?:\s+(?:\d+\.\s+)?[A-ZČŠŽ]{2,}(?:[ ,]+[A-ZČŠŽ]{1,}\.?)+)+\s*$")
-    return [(m[1], tail.sub("", b).strip()) for m, b in zip(heads, bodies, strict=True)]
+    return [(match[1], tail.sub("", body).strip()) for match, body in zip(heads, bodies, strict=True)]
 
 
-def act_name(s: str) -> str:
+def act_name(text: str) -> str:
     """'Zakon o dohodnini (ZDoh-2) (PISRS)' and 'V Zakonu o dohodnini (Uradni list …' -> 'o dohodnini'."""
-    s = one_line(unicodedata.normalize("NFKC", s).replace("­", "").casefold())
-    m = re.search(r"\bzakon\w* (o .*?)\s*(?:\(|$)", s, re.I)
-    return m[1] if m else ""
+    text = one_line(unicodedata.normalize("NFKC", text).replace("­", "").casefold())
+    match = re.search(r"\bzakon\w* (o .*?)\s*(?:\(|$)", text, re.I)
+    return match[1] if match else ""
 
 
 def act_section(articles: list[tuple[str, str]], name: str, *, wanted: str | None = None) -> list[tuple[str, str]]:
@@ -100,159 +100,159 @@ def act_section(articles: list[tuple[str, str]], name: str, *, wanted: str | Non
     (Uradni list …)") up to the next act's first article or the first article with a title (a provision of the
     bill's own, not an amendment). With `wanted` ("15,16,17"), exactly those articles."""
     if wanted:
-        keep = {_art(w.strip()) for w in wanted.split(",") if w.strip()}
-        return [(n, b) for n, b in articles if n in keep]
-    out: list[tuple[str, str]] = []
-    for n, b in articles:
-        cites = re.match(r"^V Zakonu o ", b)
-        if out and (cites or b.startswith("(")):
+        keep = {_with_trailing_dot(wanted_number.strip()) for wanted_number in wanted.split(",") if wanted_number.strip()}
+        return [(number, body) for number, body in articles if number in keep]
+    section_articles: list[tuple[str, str]] = []
+    for number, body in articles:
+        cites = re.match(r"^V Zakonu o ", body)
+        if section_articles and (cites or body.startswith("(")):
             break
-        if out or (cites and act_name(b.split(")", 1)[0]) == name):
-            out.append((n, b))
-    return out
+        if section_articles or (cites and act_name(body.split(")", 1)[0]) == name):
+            section_articles.append((number, body))
+    return section_articles
 
 
 def abbreviation(title: str | None, lines: list[str]) -> str:
     """The act's abbreviation, from its title or else from the first lines of its text; '' if neither has one."""
-    m = ABBREVIATION.search(title or "") or next((m for ln in lines[:30] if (m := ABBREVIATION.search(ln))), None)
-    return m[1] if m else ""
+    match = ABBREVIATION.search(title or "") or next((match for line in lines[:30] if (match := ABBREVIATION.search(line))), None)
+    return match[1] if match else ""
 
 
 def amended_article(body: str) -> str:
     """The law article an amending article amends, for showing it when it can't be applied: the one its
     'V N. členu' names, else the first article it mentions; '?' if none."""
     text, _ = quoted(strip_act_citation(body))
-    ref = re.search(rf"\bv ({ARTICLE_NUM}) členu\b", text, re.I) or re.search(rf"({ARTICLE_NUM}) člen", text)
-    return ref[1] if ref else "?"
+    reference = re.search(rf"\bv ({ARTICLE_NUM}) členu\b", text, re.I) or re.search(rf"({ARTICLE_NUM}) člen", text)
+    return reference[1] if reference else "?"
 
 
 def quoted(body: str) -> tuple[str, list[str]]:
     """The body with each top-level »…« replaced by ⟦i⟧, and the quoted texts."""
-    out = ""
+    outside_text = ""
     quotes: list[str] = []
-    depth, buf = 0, ""
-    for ch in body:
-        if ch == "»":
+    depth, quoted_buffer = 0, ""
+    for character in body:
+        if character == "»":
             if depth:
-                buf += ch
+                quoted_buffer += character
             depth += 1
-        elif ch == "«" and depth:
+        elif character == "«" and depth:
             depth -= 1
             if depth:
-                buf += ch
+                quoted_buffer += character
             else:
-                out += f"⟦{len(quotes)}⟧"
-                quotes.append(buf)
-                buf = ""
+                outside_text += f"⟦{len(quotes)}⟧"
+                quotes.append(quoted_buffer)
+                quoted_buffer = ""
         elif depth:
-            buf += ch
+            quoted_buffer += character
         else:
-            out += ch
-    return out, quotes
+            outside_text += character
+    return outside_text, quotes
 
 
-def _numbered(text: str) -> list[str]:
+def _split_numbered_paragraphs(text: str) -> list[str]:
     """Split a new text into its paragraphs (1), (2) … : a marker counts only in sequence, so a reference to
     'točka (12)' inside a sentence doesn't start a paragraph."""
-    text, starts, n, pos = one_line(text), [], 1, 0
-    while (m := re.compile(rf"(?:^|(?<= ))\({n}\) ").search(text, pos)):
-        starts.append(m.start())
-        pos, n = m.end(), n + 1
+    text, starts, expected_number, position = one_line(text), [], 1, 0
+    while (match := re.compile(rf"(?:^|(?<= ))\({expected_number}\) ").search(text, position)):
+        starts.append(match.start())
+        position, expected_number = match.end(), expected_number + 1
     if not starts:
         return [text] if text else []
     head = [text[:starts[0]].strip()] if starts[0] else []
-    return head + [text[a:b].strip() for a, b in zip(starts, starts[1:] + [len(text)], strict=True)]
+    return head + [text[start:end].strip() for start, end in zip(starts, starts[1:] + [len(text)], strict=True)]
 
 
 def _new_article(text: str) -> tuple[str, list[str]]:
     """(title, paragraphs) of an article quoted in the bill."""
     text = one_line(text)
-    m = re.match(rf"^{ARTICLE_NUM} člen (\([^()]*\) )?", text)
-    if m:
-        return (m[1] or "").strip(), _numbered(text[m.end():])
-    return "", _numbered(text)
+    match = re.match(rf"^{ARTICLE_NUM} člen (\([^()]*\) )?", text)
+    if match:
+        return (match[1] or "").strip(), _split_numbered_paragraphs(text[match.end():])
+    return "", _split_numbered_paragraphs(text)
 
 
-def render_article(num: str, title: str, paras: list[str]) -> str:
+def render_article(number: str, title: str, paras: list[str]) -> str:
     """Returns an article as one line: its number and title followed by its paragraphs, skipping empty parts."""
-    return " ".join(x for x in [f"{num} člen", title, *paras] if x)
+    return " ".join(part for part in [f"{number} člen", title, *paras] if part)
 
 
-def _ordinal(word: str) -> int:
+def _ordinal_value(word: str) -> int:
     word = word.lower()
-    return next(i + 1 for i, s in sorted(enumerate(ORDINALS), key=lambda x: -len(x[1])) if word.startswith(s))
+    return next(index + 1 for index, stem in sorted(enumerate(ORDINALS), key=lambda indexed_stem: -len(indexed_stem[1])) if word.startswith(stem))
 
 
-def _ordinals(text: str) -> list[int]:
+def _ordinal_values(text: str) -> list[int]:
     """'Tretji, četrti in peti' -> [3, 4, 5]; 'osmi do enajsti' -> [8, …, 11]."""
-    ns = [_ordinal(w) for w in re.findall(ORDINAL, text, re.I)]
-    return list(range(ns[0], ns[1] + 1)) if " do " in text and len(ns) == 2 else ns
+    numbers = [_ordinal_value(word) for word in re.findall(ORDINAL, text, re.I)]
+    return list(range(numbers[0], numbers[1] + 1)) if " do " in text and len(numbers) == 2 else numbers
 
 
-def _nth(n: int) -> str:
-    return f"{n}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10 if n not in (11, 12, 13) else 0, 'th')}"
+def _format_english_ordinal(number: int) -> str:
+    return f"{number}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(number % 10 if number not in (11, 12, 13) else 0, 'th')}"
 
 
 class _Article:
     """An article being amended: its title and paragraphs, each remembering its number in the law in force, as the
     bill names paragraphs by the numbers they had before the change ("dosedanji sedmi odstavek")."""
 
-    def __init__(self, art: dict[str, Any]) -> None:
-        self.title: str = art["title"]
+    def __init__(self, article: dict[str, Any]) -> None:
+        self.title: str = article["title"]
         self.paras: list[dict[str, Any]] = []
-        for p in art["paras"]:
-            m = NUMBERED.match(p)
-            self.paras.append({"old": int(m[1]) if m else None, "numbered": bool(m), "text": p[m.end():] if m else p})
+        for paragraph in article["paras"]:
+            match = NUMBERED.match(paragraph)
+            self.paras.append({"old": int(match[1]) if match else None, "numbered": bool(match), "text": paragraph[match.end():] if match else paragraph})
 
-    def index(self, n: int) -> int:
-        i = next((i for i, p in enumerate(self.paras) if p["old"] == n), None)
-        if i is None:
-            raise Unparsed(f"no {_nth(n)} paragraph in the consolidated text")
-        return i
+    def index(self, old_number: int) -> int:
+        position = next((position for position, paragraph in enumerate(self.paras) if paragraph["old"] == old_number), None)
+        if position is None:
+            raise Unparsed(f"no {_format_english_ordinal(old_number)} paragraph in the consolidated text")
+        return position
 
-    def new_number(self, n: int) -> int | None:
+    def new_number(self, old_number: int) -> int | None:
         """The number the old n-th paragraph has now, or None if it was struck out."""
-        k = 0
-        for p in self.paras:
-            k += p["numbered"]
-            if p["old"] == n:
-                return k
+        current_number = 0
+        for paragraph in self.paras:
+            current_number += paragraph["numbered"]
+            if paragraph["old"] == old_number:
+                return current_number
         return None
 
     def rendered(self) -> tuple[str, list[str]]:
-        out, k = [], 0
-        for p in self.paras:
-            k += p["numbered"]
-            out.append(f"({k}) {p['text']}" if p["numbered"] else p["text"])
-        return self.title, out
+        lines, current_number = [], 0
+        for paragraph in self.paras:
+            current_number += paragraph["numbered"]
+            lines.append(f"({current_number}) {paragraph['text']}" if paragraph["numbered"] else paragraph["text"])
+        return self.title, lines
 
 
-def _replace_text(text: str, old: str, new: str, where: str) -> str:
-    old = one_line(old)
-    n = text.count(old)
-    if n == 0:
-        raise Unparsed(f"»{old}« is not in the {where}")
-    if n > 1:
-        raise Unparsed(f"»{old}« stands {n} times in the {where}")
-    text = text.replace(old, one_line(new), 1)
+def _replace_text(text: str, old_text: str, new_text: str, where: str) -> str:
+    old_text = one_line(old_text)
+    occurrences = text.count(old_text)
+    if occurrences == 0:
+        raise Unparsed(f"»{old_text}« is not in the {where}")
+    if occurrences > 1:
+        raise Unparsed(f"»{old_text}« stands {occurrences} times in the {where}")
+    text = text.replace(old_text, one_line(new_text), 1)
     return re.sub(r" +([,.;:])", r"\1", re.sub(r"  +", " ", text)).strip()
 
 
 def _new_paras(text: str) -> list[dict[str, Any]]:
-    return [{"old": None, "numbered": bool(NUMBERED.match(p)), "text": NUMBERED.sub("", p)} for p in _numbered(text)]
+    return [{"old": None, "numbered": bool(NUMBERED.match(paragraph)), "text": NUMBERED.sub("", paragraph)} for paragraph in _split_numbered_paragraphs(text)]
 
 
-def _edit_article(art: _Article, scope: Any, old: str, new: str) -> None:
+def _edit_article(article: _Article, scope: Any, old_text: str, new_text: str) -> None:
     if scope == "title":
-        art.title = "(" + _replace_text(art.title.strip("()"), old, new, "title") + ")"
+        article.title = "(" + _replace_text(article.title.strip("()"), old_text, new_text, "title") + ")"
         return
-    i = scope
-    if i is None:
-        if len(art.paras) != 1:
-            raise Unparsed(f"no paragraph named for »{one_line(old)}«")
-        i = 0
-    where = f"{_nth(art.paras[i]['old'])} paragraph" if art.paras[i]["old"] else "article"
-    art.paras[i]["text"] = _replace_text(art.paras[i]["text"], old, new, where)
+    paragraph_index = scope
+    if paragraph_index is None:
+        if len(article.paras) != 1:
+            raise Unparsed(f"no paragraph named for »{one_line(old_text)}«")
+        paragraph_index = 0
+    where = f"{_format_english_ordinal(article.paras[paragraph_index]['old'])} paragraph" if article.paras[paragraph_index]["old"] else "article"
+    article.paras[paragraph_index]["text"] = _replace_text(article.paras[paragraph_index]["text"], old_text, new_text, where)
 
 
 def apply_amendment(body: str, law: dict[str, Any]) -> dict[str, Any]:
@@ -260,105 +260,105 @@ def apply_amendment(body: str, law: dict[str, Any]) -> dict[str, Any]:
     `law` is law_articles() of the consolidated text. Raises Unparsed on a phrasing it doesn't read, or on a change
     it can't place exactly."""
     text, quotes = quoted(strip_act_citation(body))
-    sentences = [s.strip() for s in re.split(r"(?<=[.⟧])\s+(?=[A-ZČŠŽ0-9])", text) if s.strip()]
+    sentences = [sentence.strip() for sentence in re.split(r"(?<=[.⟧])\s+(?=[A-ZČŠŽ0-9])", text) if sentence.strip()]
     changes: dict[str, Any] = {}
     edited: dict[str, _Article] = {}  # law article -> _Article being edited by "V N. členu …" sentences
     renumberings: dict[str, Any] = {}  # law article -> [(old paragraph number, the new number the bill gives it)]
     target: str | None = None  # the law article the current sentence edits: the last one a "V N. členu" named
 
-    def article(num: str) -> Any:
-        if num not in law:
-            raise Unparsed(f"{num} člen is not in the consolidated text")
-        return law[num]
+    def law_article(article_number: str) -> Any:
+        if article_number not in law:
+            raise Unparsed(f"{article_number} člen is not in the consolidated text")
+        return law[article_number]
 
-    def quote(i: str) -> str:
-        return quotes[int(i)]
+    def quoted_text(quote_index: str) -> str:
+        return quotes[int(quote_index)]
 
-    for s in sentences:
-        s = s.rstrip(".").strip()
-        if re.fullmatch(r"\d+", s) or s == s.upper():
+    for sentence in sentences:
+        sentence = sentence.rstrip(".").strip()
+        if re.fullmatch(r"\d+", sentence) or sentence == sentence.upper():
             continue  # a section heading run into the article's last paragraph
-        m = re.match(rf"^(?:se )?({ARTICLE_NUM}) člen (?:se )?spremeni tako, da se glasi:? ⟦(\d+)⟧$", s, re.I)
-        if m:
-            a = article(m[1])
-            changes[m[1]] = ((a["title"], a["paras"]), _new_article(quote(m[2])))
+        match = re.match(rf"^(?:se )?({ARTICLE_NUM}) člen (?:se )?spremeni tako, da se glasi:? ⟦(\d+)⟧$", sentence, re.I)
+        if match:
+            law_entry = law_article(match[1])
+            changes[match[1]] = ((law_entry["title"], law_entry["paras"]), _new_article(quoted_text(match[2])))
             continue
-        m = re.match(rf"^(?:se )?({ARTICLE_NUM}) člen (?:se )?črta$", s, re.I)
-        if m:
-            a = article(m[1])
-            changes[m[1]] = ((a["title"], a["paras"]), None)
+        match = re.match(rf"^(?:se )?({ARTICLE_NUM}) člen (?:se )?črta$", sentence, re.I)
+        if match:
+            law_entry = law_article(match[1])
+            changes[match[1]] = ((law_entry["title"], law_entry["paras"]), None)
             continue
-        m = re.match(rf"^(?:se )?za ({ARTICLE_NUM}) členom (?:se )?doda nov ({ARTICLE_NUM}) člen, ki se glasi:? ⟦(\d+)⟧$",
-                     s, re.I)
-        if m:
-            changes[m[2]] = (None, _new_article(quote(m[3])))
+        match = re.match(rf"^(?:se )?za ({ARTICLE_NUM}) členom (?:se )?doda nov ({ARTICLE_NUM}) člen, ki se glasi:? ⟦(\d+)⟧$",
+                     sentence, re.I)
+        if match:
+            changes[match[2]] = (None, _new_article(quoted_text(match[3])))
             continue
         # an instruction inside an article: first where (article, paragraph, title), then what
-        m = re.match(rf"^(?:se )?v ({ARTICLE_NUM}) členu,? ", s, re.I)
-        if m:
-            target, s = m[1], s[m.end():]
+        match = re.match(rf"^(?:se )?v ({ARTICLE_NUM}) členu,? ", sentence, re.I)
+        if match:
+            target, sentence = match[1], sentence[match.end():]
         if target is None:
-            raise Unparsed(f"phrasing not handled: {s[:100]}")
+            raise Unparsed(f"phrasing not handled: {sentence[:100]}")
         if target not in edited:
-            edited[target] = _Article(article(target))
-        art = edited[target]
+            edited[target] = _Article(law_article(target))
+        article_in_edit = edited[target]
         scope: int | str | None = None
-        m = re.match(rf"^(?:se )?v (?:dosedanj\w+ )?({ORDINAL}) odstavku(?:, ki postane ({ORDINAL}) odstavek,)? ", s, re.I)
-        if m:
-            scope, s = art.index(_ordinal(m[1])), s[m.end():]
-            if m[2]:
-                renumberings.setdefault(target, []).append((_ordinal(m[1]), _ordinal(m[2])))
-        elif m := re.match(r"^(?:se )?v besedilu člena, ki se označi kot prvi odstavek,? ", s, re.I):
-            if len(art.paras) != 1 or art.paras[0]["numbered"]:
+        match = re.match(rf"^(?:se )?v (?:dosedanj\w+ )?({ORDINAL}) odstavku(?:, ki postane ({ORDINAL}) odstavek,)? ", sentence, re.I)
+        if match:
+            scope, sentence = article_in_edit.index(_ordinal_value(match[1])), sentence[match.end():]
+            if match[2]:
+                renumberings.setdefault(target, []).append((_ordinal_value(match[1]), _ordinal_value(match[2])))
+        elif match := re.match(r"^(?:se )?v besedilu člena, ki se označi kot prvi odstavek,? ", sentence, re.I):
+            if len(article_in_edit.paras) != 1 or article_in_edit.paras[0]["numbered"]:
                 raise Unparsed("the article is not one unnumbered paragraph")
-            art.paras[0].update(numbered=True, old=1)
-            scope, s = 0, s[m.end():]
-        elif m := re.match(r"^(?:se )?v naslovu člena ", s, re.I):
-            scope, s = "title", s[m.end():]
-        s = re.sub(r"^se ", "", s)
+            article_in_edit.paras[0].update(numbered=True, old=1)
+            scope, sentence = 0, sentence[match.end():]
+        elif match := re.match(r"^(?:se )?v naslovu člena ", sentence, re.I):
+            scope, sentence = "title", sentence[match.end():]
+        sentence = re.sub(r"^se ", "", sentence)
 
-        m = re.match(rf"^(?:črta(?:ta|jo)? {QUOTED_NOUN} ⟦(\d+)⟧|{QUOTED_NOUN} ⟦(\d+)⟧ (?:se )?črta(?:ta|jo)?)$", s, re.I)
-        if m:
-            _edit_article(art, scope, quote(m[1] or m[2]), "")
+        match = re.match(rf"^(?:črta(?:ta|jo)? {QUOTED_NOUN} ⟦(\d+)⟧|{QUOTED_NOUN} ⟦(\d+)⟧ (?:se )?črta(?:ta|jo)?)$", sentence, re.I)
+        if match:
+            _edit_article(article_in_edit, scope, quoted_text(match[1] or match[2]), "")
             continue
-        m = re.match(rf"^{QUOTED_NOUN} ⟦(\d+)⟧ (?:se )?nadomesti(?:ta|jo)? (?:z|s) {QUOTED_NOUN_WITH} ⟦(\d+)⟧$", s, re.I)
-        if m:
-            _edit_article(art, scope, quote(m[1]), quote(m[2]))
+        match = re.match(rf"^{QUOTED_NOUN} ⟦(\d+)⟧ (?:se )?nadomesti(?:ta|jo)? (?:z|s) {QUOTED_NOUN_WITH} ⟦(\d+)⟧$", sentence, re.I)
+        if match:
+            _edit_article(article_in_edit, scope, quoted_text(match[1]), quoted_text(match[2]))
             continue
         if scope is not None:
-            raise Unparsed(f"phrasing not handled: {s[:100]}")
-        m = re.match(rf"^({ORDINAL_LIST}) odstav\w+ (?:se )?črta(?:ta|jo)?$", s, re.I)
-        if m:
-            gone = {art.index(n) for n in _ordinals(m[1])}
-            art.paras = [p for i, p in enumerate(art.paras) if i not in gone]
+            raise Unparsed(f"phrasing not handled: {sentence[:100]}")
+        match = re.match(rf"^({ORDINAL_LIST}) odstav\w+ (?:se )?črta(?:ta|jo)?$", sentence, re.I)
+        if match:
+            gone = {article_in_edit.index(old_number) for old_number in _ordinal_values(match[1])}
+            article_in_edit.paras = [paragraph for paragraph_index, paragraph in enumerate(article_in_edit.paras) if paragraph_index not in gone]
             continue
-        m = re.match(rf"^({ORDINAL}) odstavek (?:se )?spremeni tako, da se glasi:? ⟦(\d+)⟧$", s, re.I)
-        if m:
-            i, new = art.index(_ordinal(m[1])), _new_paras(quote(m[2]))
-            if len(new) != 1:
+        match = re.match(rf"^({ORDINAL}) odstavek (?:se )?spremeni tako, da se glasi:? ⟦(\d+)⟧$", sentence, re.I)
+        if match:
+            paragraph_index, new_paragraphs = article_in_edit.index(_ordinal_value(match[1])), _new_paras(quoted_text(match[2]))
+            if len(new_paragraphs) != 1:
                 raise Unparsed("one paragraph replaced by several")
-            art.paras[i]["text"] = new[0]["text"]
+            article_in_edit.paras[paragraph_index]["text"] = new_paragraphs[0]["text"]
             continue
-        m = re.match(rf"^za ({ORDINAL}) odstavkom (?:se )?doda(?:ta|jo)? nov\w* ({ORDINAL_LIST}) odstav\w+, ki se "
-                     rf"glas\w+:? ⟦(\d+)⟧$", s, re.I)
-        if m:
-            i = art.index(_ordinal(m[1]))
-            art.paras[i + 1:i + 1] = _new_paras(quote(m[3]))
+        match = re.match(rf"^za ({ORDINAL}) odstavkom (?:se )?doda(?:ta|jo)? nov\w* ({ORDINAL_LIST}) odstav\w+, ki se "
+                     rf"glas\w+:? ⟦(\d+)⟧$", sentence, re.I)
+        if match:
+            paragraph_index = article_in_edit.index(_ordinal_value(match[1]))
+            article_in_edit.paras[paragraph_index + 1:paragraph_index + 1] = _new_paras(quoted_text(match[3]))
             continue
-        m = re.match(rf"^dosedanj\w+ ({ORDINAL_LIST}) odstav\w+ postane(?:ta|jo)? ({ORDINAL_LIST}) odstav\w+$", s, re.I)
-        if m:
-            olds, news = _ordinals(m[1]), _ordinals(m[2])
+        match = re.match(rf"^dosedanj\w+ ({ORDINAL_LIST}) odstav\w+ postane(?:ta|jo)? ({ORDINAL_LIST}) odstav\w+$", sentence, re.I)
+        if match:
+            olds, news = _ordinal_values(match[1]), _ordinal_values(match[2])
             if len(olds) != len(news):
-                raise Unparsed(f"can't read the renumbering: {s[:80]}")
+                raise Unparsed(f"can't read the renumbering: {sentence[:80]}")
             renumberings.setdefault(target, []).extend(zip(olds, news, strict=True))
             continue
-        raise Unparsed(f"phrasing not handled: {s[:100]}")
-    for num, art in edited.items():
-        for old, want in renumberings.get(num, []):  # the bill states the new numbers: they must agree with the edits
-            got = art.new_number(old)
-            if got != want:
-                raise Unparsed(f"the bill makes the old {_nth(old)} paragraph the {_nth(want)}, lawdiff "
-                               f"{'the ' + _nth(got) if got else 'struck it out'}")
-        a = law[num]
-        changes[num] = ((a["title"], a["paras"]), art.rendered())
+        raise Unparsed(f"phrasing not handled: {sentence[:100]}")
+    for article_number, article_in_edit in edited.items():
+        for old_number, wanted_number in renumberings.get(article_number, []):  # the bill states the new numbers: they must agree with the edits
+            actual_number = article_in_edit.new_number(old_number)
+            if actual_number != wanted_number:
+                raise Unparsed(f"the bill makes the old {_format_english_ordinal(old_number)} paragraph the {_format_english_ordinal(wanted_number)}, lawdiff "
+                               f"{'the ' + _format_english_ordinal(actual_number) if actual_number else 'struck it out'}")
+        law_entry = law[article_number]
+        changes[article_number] = ((law_entry["title"], law_entry["paras"]), article_in_edit.rendered())
     return changes

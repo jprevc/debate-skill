@@ -34,7 +34,7 @@ SNAPSHOT = f"http://web.archive.org/web/20260501083000/{URL}"
 
 
 class FakeWeb:
-    """The live site (up or down) and the Wayback Machine, behind evidence._get and evidence._save_page_now."""
+    """The live site (up or down) and the Wayback Machine, behind evidence._download and evidence._save_page_now."""
 
     def __init__(self, site_up: bool = True, archived: bytes | None = PAGE, saves: bool = True, gone: bool = False,
                  capture_status: str = "200") -> None:
@@ -68,7 +68,7 @@ class FakeWeb:
 
     def patch(self) -> contextlib.ExitStack:
         stack = contextlib.ExitStack()
-        stack.enter_context(mock.patch.object(evidence, "_get", side_effect=self.get))
+        stack.enter_context(mock.patch.object(evidence, "_download", side_effect=self.get))
         stack.enter_context(mock.patch.object(evidence, "_save_page_now", side_effect=self.save))
         return stack
 
@@ -82,32 +82,32 @@ def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
-def _run_cmd(folder: Path, fn: Callable[[mock.Mock], None], web: FakeWeb, **args: object) -> str:
+def _run_command(folder: Path, command: Callable[[mock.Mock], None], web: FakeWeb, **args: object) -> str:
     """Run an evidence.py command against the fake web and return what it printed."""
-    out = io.StringIO()
-    with web.patch(), contextlib.redirect_stdout(out):
-        fn(mock.Mock(folder=str(folder), **args))
-    return out.getvalue()
+    output = io.StringIO()
+    with web.patch(), contextlib.redirect_stdout(output):
+        command(mock.Mock(folder=str(folder), **args))
+    return output.getvalue()
 
 
 def _fetch(folder: Path, web: FakeWeb, archive: bool = False) -> str:
     """Run ``fetch`` for URL and return its output."""
-    return _run_cmd(folder, evidence.cmd_fetch, web, url=URL, keywords=[], refresh=False, render=False,
+    return _run_command(folder, evidence.cmd_fetch, web, url=URL, keywords=[], refresh=False, render=False,
                     archive=archive, max=8)
 
 
-def _quote(folder: Path, web: FakeWeb, source_file: Path, eid: str = "E-PRO-001") -> tuple[str, str]:
+def _quote(folder: Path, web: FakeWeb, source_file: Path, evidence_id: str = "E-PRO-001") -> tuple[str, str]:
     """Run ``quote`` and return the Evidence file's text and the command's output."""
-    out = _run_cmd(folder, evidence.cmd_quote, web, file=str(source_file), range="2-2", id=eid, added_by="PRO",
+    output = _run_command(folder, evidence.cmd_quote, web, file=str(source_file), range="2-2", id=evidence_id, added_by="PRO",
                    stage="opening", title="Analysis", author="unknown", publisher="Fiscal Council",
                    published="2026", language="en", start_at=None, end_after=None, context=1,
                    translation=None, url=None, force=False)
-    return (folder / "evidence" / f"{eid}.md").read_text(encoding="utf-8"), out
+    return (folder / "evidence" / f"{evidence_id}.md").read_text(encoding="utf-8"), output
 
 
 def _verify(folder: Path, web: FakeWeb) -> str:
     """Run ``verify --live`` and return its output."""
-    return _run_cmd(folder, evidence.cmd_verify, web, ids=[], live=True)
+    return _run_command(folder, evidence.cmd_verify, web, ids=[], live=True)
 
 
 def _cached_file(folder: Path) -> Path:
@@ -118,7 +118,7 @@ def _cached_file(folder: Path) -> Path:
 def _archive(folder: Path, web: FakeWeb) -> str:
     """Run ``archive`` without sleeping and return its output."""
     with mock.patch.object(evidence.time, "sleep"):
-        return _run_cmd(folder, evidence.cmd_archive, web)
+        return _run_command(folder, evidence.cmd_archive, web)
 
 
 @pytest.fixture
@@ -136,14 +136,14 @@ def quoted(cached: Path) -> Path:
 
 
 def test_a_site_that_is_down_is_checked_against_its_latest_snapshot(quoted: Path) -> None:
-    out = _verify(quoted, FakeWeb(site_up=False))
-    assert "| E-PRO-001 | exact | archived 2026-05-01: exact |" in out
-    assert SNAPSHOT in out
+    output = _verify(quoted, FakeWeb(site_up=False))
+    assert "| E-PRO-001 | exact | archived 2026-05-01: exact |" in output
+    assert SNAPSHOT in output
 
 
 def test_a_snapshot_without_the_quote_is_missing(quoted: Path) -> None:
-    out = _verify(quoted, FakeWeb(site_up=False, archived=PAGE.replace(b"1,195", b"1,250")))
-    assert "| E-PRO-001 | exact | archived 2026-05-01: missing |" in out
+    output = _verify(quoted, FakeWeb(site_up=False, archived=PAGE.replace(b"1,195", b"1,250")))
+    assert "| E-PRO-001 | exact | archived 2026-05-01: missing |" in output
 
 
 def test_no_snapshot_leaves_it_unreachable(quoted: Path) -> None:
@@ -151,9 +151,9 @@ def test_no_snapshot_leaves_it_unreachable(quoted: Path) -> None:
 
 
 def test_a_page_the_site_removed_is_not_vouched_for_by_an_old_snapshot(quoted: Path) -> None:
-    out = _verify(quoted, FakeWeb(gone=True))
-    assert "| E-PRO-001 | exact | unreachable |" in out
-    assert "HTTP Error 404" in out
+    output = _verify(quoted, FakeWeb(gone=True))
+    assert "| E-PRO-001 | exact | unreachable |" in output
+    assert "HTTP Error 404" in output
 
 
 def test_a_capture_of_an_error_page_is_no_snapshot(quoted: Path) -> None:
@@ -161,16 +161,16 @@ def test_a_capture_of_an_error_page_is_no_snapshot(quoted: Path) -> None:
 
 
 def test_a_rendered_page_is_not_checked_against_the_unrendered_snapshot(quoted: Path) -> None:
-    txt = _cached_file(quoted)
-    rendered = txt.with_name(txt.stem + "-rendered.txt")
-    txt.rename(rendered)
-    txt.with_suffix(".json").rename(rendered.with_suffix(".json"))
-    p = quoted / "evidence" / "E-PRO-001.md"
-    p.write_text(p.read_text(encoding="utf-8").replace(txt.name, rendered.name), encoding="utf-8")
+    text_file = _cached_file(quoted)
+    rendered = text_file.with_name(text_file.stem + "-rendered.txt")
+    text_file.rename(rendered)
+    text_file.with_suffix(".json").rename(rendered.with_suffix(".json"))
+    evidence_path = quoted / "evidence" / "E-PRO-001.md"
+    evidence_path.write_text(evidence_path.read_text(encoding="utf-8").replace(text_file.name, rendered.name), encoding="utf-8")
     web = FakeWeb(site_up=False)
-    with mock.patch.object(evidence, "_render", side_effect=RuntimeError("render failed: net::ERR_NAME_NOT_RESOLVED")):
+    with mock.patch.object(evidence, "_render_page", side_effect=RuntimeError("render failed: net::ERR_NAME_NOT_RESOLVED")):
         assert "| E-PRO-001 | exact | unreachable |" in _verify(quoted, web)
-    assert not [c for c in web.calls if "archive.org" in c]
+    assert not [recorded_call for recorded_call in web.calls if "archive.org" in recorded_call]
 
 
 def test_a_site_that_is_up_is_not_looked_up_in_the_archive(quoted: Path) -> None:
@@ -180,10 +180,10 @@ def test_a_site_that_is_up_is_not_looked_up_in_the_archive(quoted: Path) -> None
 
 
 def test_the_latest_snapshot_is_cached_with_its_url_and_date(folder: Path) -> None:
-    out = _fetch(folder, FakeWeb(site_up=False), archive=True)
-    assert "archived 2026-05-01" in out
-    meta = json.loads(_cached_file(folder).with_suffix(".json").read_text(encoding="utf-8"))
-    assert (meta["url"], meta["archive_url"], meta["archived"]) == (URL, SNAPSHOT, "2026-05-01")
+    output = _fetch(folder, FakeWeb(site_up=False), archive=True)
+    assert "archived 2026-05-01" in output
+    metadata = json.loads(_cached_file(folder).with_suffix(".json").read_text(encoding="utf-8"))
+    assert (metadata["url"], metadata["archive_url"], metadata["archived"]) == (URL, SNAPSHOT, "2026-05-01")
     assert _cached_file(folder).name.endswith("-archived.txt")
 
 
@@ -229,9 +229,9 @@ def test_on_each_quoted_page_is_snapshot_once_and_recorded(cached: Path) -> None
     with mock.patch.dict(os.environ, {"EVIDENCE_ARCHIVE": "1"}):
         first, _ = _quote(cached, web, _cached_file(cached), "E-PRO-001")
         second, _ = _quote(cached, web, _cached_file(cached), "E-PRO-002")
-    snap = f"archive_url: https://web.archive.org/web/20261125101500/{URL}\n"
-    assert snap in first
-    assert snap in second
+    snapshot_line = f"archive_url: https://web.archive.org/web/20261125101500/{URL}\n"
+    assert snapshot_line in first
+    assert snapshot_line in second
     assert web.calls == [f"save {URL}"]
 
 
@@ -240,8 +240,8 @@ def test_a_failed_snapshot_does_not_fail_the_quote_and_waits_for_archive(cached:
         text, quote_out = _quote(cached, FakeWeb(saves=False), _cached_file(cached))
         assert "archive_url" not in text
         assert "evidence.py archive" in quote_out
-        out = _archive(cached, FakeWeb())
-    assert "E-PRO-001" in out
+        output = _archive(cached, FakeWeb())
+    assert "E-PRO-001" in output
     text = (cached / "evidence" / "E-PRO-001.md").read_text(encoding="utf-8")
     assert f"archive_url: https://web.archive.org/web/20261125101500/{URL}\n---\n" in text
     assert "> The total static effect" in text
@@ -250,10 +250,10 @@ def test_a_failed_snapshot_does_not_fail_the_quote_and_waits_for_archive(cached:
 class _Reply(io.BytesIO):
     """A urlopen reply whose body is compressed with the given Content-Encoding."""
 
-    def __init__(self, body: bytes, enc: str | None) -> None:
-        encode: dict[str | None, Callable[[bytes], bytes]] = {"gzip": gzip.compress, "deflate": zlib.compress, None: lambda b: b}
-        super().__init__(encode[enc](body))
-        self.headers = {"Content-Type": "text/html; charset=utf-8", **({"Content-Encoding": enc} if enc else {})}
+    def __init__(self, body: bytes, content_encoding: str | None) -> None:
+        compressors: dict[str | None, Callable[[bytes], bytes]] = {"gzip": gzip.compress, "deflate": zlib.compress, None: lambda data: data}
+        super().__init__(compressors[content_encoding](body))
+        self.headers = {"Content-Type": "text/html; charset=utf-8", **({"Content-Encoding": content_encoding} if content_encoding else {})}
 
     def __enter__(self) -> Self:
         return self
@@ -267,25 +267,25 @@ def _compressed_urlopen(encoding: str | None) -> "mock._patch[mock.MagicMock]":
         "https://web.archive.org/web/20260501083000id_/": (PAGE, encoding),
     }
 
-    def fake(req: urllib.request.Request, **_: object) -> _Reply:
-        body, enc = next(v for k, v in bodies.items() if req.full_url.startswith(k))
-        return _Reply(body, enc)
-    return mock.patch.object(evidence.urllib.request, "urlopen", side_effect=fake)
+    def fake_urlopen(request: urllib.request.Request, **_: object) -> _Reply:
+        body, reply_encoding = next(reply for url_prefix, reply in bodies.items() if request.full_url.startswith(url_prefix))
+        return _Reply(body, reply_encoding)
+    return mock.patch.object(evidence.urllib.request, "urlopen", side_effect=fake_urlopen)
 
 
-@pytest.mark.parametrize("enc", ["gzip", "deflate"])
-def test_a_gzip_or_deflate_snapshot_is_cached_as_readable_text(cached: Path, enc: str) -> None:
+@pytest.mark.parametrize("content_encoding", ["gzip", "deflate"])
+def test_a_gzip_or_deflate_snapshot_is_cached_as_readable_text(cached: Path, content_encoding: str) -> None:
     """The Wayback Machine's id_ replies come gzip-encoded even unasked; some sites compress too."""
-    with _compressed_urlopen(enc):
-        txt, _ = evidence.fetch_to_cache(cached, URL, refresh=True, archive=True)
-        assert QUOTE in txt.read_text(encoding="utf-8")
+    with _compressed_urlopen(content_encoding):
+        text_file, _ = evidence.fetch_to_cache(cached, URL, refresh=True, archive=True)
+        assert QUOTE in text_file.read_text(encoding="utf-8")
 
 
 def test_the_html_report_links_the_snapshot_beside_the_source(tmp_path: Path) -> None:
     from test_confrontation import Debate as FinishedDebate
     debate = FinishedDebate(tmp_path)
-    p = debate.agent / "evidence" / "E-PRO-001.md"
-    p.write_text(p.read_text(encoding="utf-8").replace("---\n\n## Quote", f"url: {URL}\narchive_url: {SNAPSHOT}\n---\n\n## Quote"),
+    evidence_path = debate.agent / "evidence" / "E-PRO-001.md"
+    evidence_path.write_text(evidence_path.read_text(encoding="utf-8").replace("---\n\n## Quote", f"url: {URL}\narchive_url: {SNAPSHOT}\n---\n\n## Quote"),
                  encoding="utf-8")
     (debate.outputs / "report.md").write_text("# Should the act enter into force?\n\n## 1. Summary\n\n"
                                               "It pays for itself ([E-PRO-001](../agent/evidence/E-PRO-001.md)).\n",

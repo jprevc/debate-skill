@@ -130,12 +130,12 @@ Fairness cuts the other way.
 """
 
 
-def evidence_file(eid: str, by: str, result: str) -> str:
+def evidence_file(evidence_id: str, added_by: str, result: str) -> str:
     return textwrap.dedent(f"""\
         ---
-        id: {eid}
-        added_by: {by}
-        title: Source of {eid}
+        id: {evidence_id}
+        added_by: {added_by}
+        title: Source of {evidence_id}
         publisher: Someone
         ---
 
@@ -167,21 +167,21 @@ class Debate:
         (self.agent / "motion.md").write_text(MOTION, encoding="utf-8")
         for name, text in CASES.items():
             (self.agent / name).write_text(text, encoding="utf-8")
-        for eid, (by, result) in EVIDENCE.items():
-            (self.agent / "evidence" / f"{eid}.md").write_text(evidence_file(eid, by, result), encoding="utf-8")
+        for evidence_id, (added_by, result) in EVIDENCE.items():
+            (self.agent / "evidence" / f"{evidence_id}.md").write_text(evidence_file(evidence_id, added_by, result), encoding="utf-8")
         (self.outputs / "report.md").write_text("# Should the act enter into force?\n\n## 1. Summary\n\nText.\n", encoding="utf-8")
 
-    def confrontation(self, text: str, lang: str | None = None) -> None:
-        (self.outputs / f"confrontation{'-' + lang if lang else ''}.md").write_text(text, encoding="utf-8")
+    def confrontation(self, text: str, language: str | None = None) -> None:
+        (self.outputs / f"confrontation{'-' + language if language else ''}.md").write_text(text, encoding="utf-8")
 
     def ledger(self) -> list[str]:
-        out = subprocess.run([sys.executable, str(SCRIPTS / "ledger.py"), str(self.root)], capture_output=True, text=True, check=True).stdout
-        return [ln for ln in out.splitlines() if ln.startswith("CONFRONTATION")]
+        ledger_output = subprocess.run([sys.executable, str(SCRIPTS / "ledger.py"), str(self.root)], capture_output=True, text=True, check=True).stdout
+        return [line for line in ledger_output.splitlines() if line.startswith("CONFRONTATION")]
 
-    def html(self, lang: str | None = None) -> str:
-        args = ["uv", "run", "--quiet", "--script", str(SCRIPTS / "report_html.py"), str(self.root)] + (["--lang", lang] if lang else [])
+    def html(self, language: str | None = None) -> str:
+        args = ["uv", "run", "--quiet", "--script", str(SCRIPTS / "report_html.py"), str(self.root)] + (["--lang", language] if language else [])
         subprocess.run(args, capture_output=True, text=True, check=True)
-        return (self.outputs / f"report{'-' + lang if lang else ''}.html").read_text(encoding="utf-8")
+        return (self.outputs / f"report{'-' + language if language else ''}.html").read_text(encoding="utf-8")
 
 
 @pytest.fixture
@@ -195,7 +195,7 @@ def problems_for(debate: Debate, text: str) -> list[str]:
 
 
 def has_problem(problems: Iterable[str], *fragments: str) -> bool:
-    return any(all(f in p for f in fragments) for p in problems)
+    return any(all(fragment in problem for fragment in fragments) for problem in problems)
 
 
 def test_a_faithful_confrontation_has_no_problems(debate: Debate) -> None:
@@ -281,18 +281,18 @@ SLOVENIAN = (GOOD.replace("**Pro · ", "**Za · ").replace("**Con · ", "**Proti
 
 
 def test_a_translation_that_mirrors_the_original(debate: Debate) -> None:
-    debate.confrontation(SLOVENIAN, lang="sl")
+    debate.confrontation(SLOVENIAN, language="sl")
     assert problems_for(debate, GOOD) == []
 
 
 def test_a_translation_that_drifts_from_the_original(debate: Debate) -> None:
-    debate.confrontation(SLOVENIAN.replace("(Re CON-1)", "(Re CON-1, Re CON-9)"), lang="sl")
+    debate.confrontation(SLOVENIAN.replace("(Re CON-1)", "(Re CON-1, Re CON-9)"), language="sl")
     problems = problems_for(debate, GOOD)
     assert has_problem(problems, "confrontation-sl.md", "Stroški", "Za · Odgovor", "does not mirror"), problems
 
 
 def test_a_translation_with_a_missing_section(debate: Debate) -> None:
-    debate.confrontation(SLOVENIAN[:SLOVENIAN.index("## Zakonitost")], lang="sl")
+    debate.confrontation(SLOVENIAN[:SLOVENIAN.index("## Zakonitost")], language="sl")
     problems = problems_for(debate, GOOD)
     assert has_problem(problems, "confrontation-sl.md", "1 sections", "confrontation.md has 2"), problems
 
@@ -304,8 +304,8 @@ def test_a_misspelled_turn_header(debate: Debate) -> None:
 
 def test_an_older_flat_folder_keeps_the_checkers_file_beside_the_confrontation(tmp_path: Path) -> None:
     flat = Debate(tmp_path)
-    for f in list(flat.agent.iterdir()) + list(flat.outputs.iterdir()):
-        f.rename(tmp_path / f.name)
+    for entry in list(flat.agent.iterdir()) + list(flat.outputs.iterdir()):
+        entry.rename(tmp_path / entry.name)
     flat.agent.rmdir()
     flat.outputs.rmdir()
     flat.outputs = tmp_path
@@ -346,7 +346,7 @@ def test_no_tab_without_a_confrontation(debate: Debate) -> None:
 def test_the_translated_report_shows_the_translated_confrontation(debate: Debate) -> None:
     (debate.outputs / "report-sl.md").write_text("# Ali naj zakon začne veljati?\n\n## 1. Povzetek\n\nBesedilo.\n", encoding="utf-8")
     debate.confrontation(GOOD)
-    debate.confrontation(SLOVENIAN, lang="sl")
+    debate.confrontation(SLOVENIAN, language="sl")
     page = debate.html("sl")
     assert '<a href="#confrontation">Soočenje</a>' in page
     assert ">Stroški</h3>" in page and "Za · Uvodni nastop" in page and "Ni prikazano" in page

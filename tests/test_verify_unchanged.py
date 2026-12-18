@@ -23,22 +23,22 @@ def folder(tmp_path: Path) -> Path:
     """A debate folder with URL cached and E-PRO-001 quoting it."""
     path = tmp_path / "agent"
     (path / "evidence").mkdir(parents=True)
-    with mock.patch.object(evidence, "_get", return_value=(PAGE, "text/html", False)):
-        txt, _ = evidence.fetch_to_cache(path, URL)
-    rel = txt.relative_to(path)
+    with mock.patch.object(evidence, "_download", return_value=(PAGE, "text/html", False)):
+        text_file, _ = evidence.fetch_to_cache(path, URL)
+    source_file = text_file.relative_to(path)
     (path / "evidence" / "E-PRO-001.md").write_text(
-        f"---\nid: E-PRO-001\nurl: {URL}\nsource_file: {rel}\n---\n\n## Quote\n\n"
+        f"---\nid: E-PRO-001\nurl: {URL}\nsource_file: {source_file}\n---\n\n## Quote\n\n"
         "> The total static effect is EUR 1,195 million in 2027.\n\n## Audit\n", encoding="utf-8")
     return path
 
 
 def _verify(folder: Path, live_bytes: bytes) -> str:
     """Run ``verify --live`` with *live_bytes* as the live download and return its output."""
-    out = io.StringIO()
-    with mock.patch.object(evidence, "_get", return_value=(live_bytes, "text/html", False)), \
-            contextlib.redirect_stdout(out):
+    output = io.StringIO()
+    with mock.patch.object(evidence, "_download", return_value=(live_bytes, "text/html", False)), \
+            contextlib.redirect_stdout(output):
         evidence.cmd_verify(mock.Mock(folder=str(folder), ids=[], live=True))
-    return out.getvalue()
+    return output.getvalue()
 
 
 def test_same_bytes_are_unchanged(folder: Path) -> None:
