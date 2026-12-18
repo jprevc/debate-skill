@@ -73,31 +73,31 @@ class Section(TypedDict):
 
 def frontmatter(text: str) -> dict[str, str]:
     """Returns the `key: value` fields of a Markdown file's front matter, without trailing comments; empty when there is none."""
-    m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+    match = re.match(r"^---\n(.*?)\n---\n", text, re.S)
     fields: dict[str, str] = {}
-    if m:
-        for line in m.group(1).splitlines():
+    if match:
+        for line in match.group(1).splitlines():
             if ":" in line:
-                k, v = line.split(":", 1)
-                fields[k.strip()] = re.sub(r"\s+#\s.*$", "", v).strip()
+                key, value = line.split(":", 1)
+                fields[key.strip()] = re.sub(r"\s+#\s.*$", "", value).strip()
     return fields
 
 
 def audit_field(text: str, name: str) -> str:
     """Returns the value of the `- name:` audit line in an Evidence file, or an empty string when it is missing, blank or still a placeholder."""
-    m = re.search(rf"^- {re.escape(name)}:[ \t]*(.*)$", text, re.M)
-    if not m or not m.group(1).strip() or m.group(1).startswith("<"):
+    match = re.search(rf"^- {re.escape(name)}:[ \t]*(.*)$", text, re.M)
+    if not match or not match.group(1).strip() or match.group(1).startswith("<"):
         return ""
-    return m.group(1).strip()
+    return match.group(1).strip()
 
 
-EID = r"E-(?:PRIMARY|USER|PRO|CON)(?:-[A-Z])?-\d{3}"
-CID = r"(?:PRO|CON)(?:-[A-Z])?-\d+"
+EVIDENCE_ID_PATTERN = r"E-(?:PRIMARY|USER|PRO|CON)(?:-[A-Z])?-\d{3}"
+CLAIM_ID_PATTERN = r"(?:PRO|CON)(?:-[A-Z])?-\d+"
 CLAIM_RE = re.compile(
-    rf"^\*\*(?P<id>{CID})\*\* · Dimension: (?P<dim>.+?) · Type: (?P<type>Factual|Predictive|Value|Inference)"
-    rf"(?: · Evidence: (?P<ev>{EID}(?:, {EID})*))?(?: · Pending Evidence: (?P<pend>R-{CID}(?:, R-{CID})*))?\s*$")
-RESP_RE = re.compile(rf"^\*\*Re (?P<id>{CID})\*\* · (?:Rebut|Mitigate|Concede)(?: · Evidence: {EID}(?:, {EID})*)?\s*$")
-REQ_RE = re.compile(rf"^\*\*R-{CID}\*\* · Priority: (?:critical|nice-to-have) · For: {CID}(?:, {CID})*\s*$")
+    rf"^\*\*(?P<id>{CLAIM_ID_PATTERN})\*\* · Dimension: (?P<dim>.+?) · Type: (?P<type>Factual|Predictive|Value|Inference)"
+    rf"(?: · Evidence: (?P<ev>{EVIDENCE_ID_PATTERN}(?:, {EVIDENCE_ID_PATTERN})*))?(?: · Pending Evidence: (?P<pend>R-{CLAIM_ID_PATTERN}(?:, R-{CLAIM_ID_PATTERN})*))?\s*$")
+RESP_RE = re.compile(rf"^\*\*Re (?P<id>{CLAIM_ID_PATTERN})\*\* · (?:Rebut|Mitigate|Concede)(?: · Evidence: {EVIDENCE_ID_PATTERN}(?:, {EVIDENCE_ID_PATTERN})*)?\s*$")
+REQ_RE = re.compile(rf"^\*\*R-{CLAIM_ID_PATTERN}\*\* · Priority: (?:critical|nice-to-have) · For: {CLAIM_ID_PATTERN}(?:, {CLAIM_ID_PATTERN})*\s*$")
 FILE_RE = re.compile(r"^(?P<n>[124])-(?P<stage>opening|rebuttal|rejoinder)-(?P<side>pro|con)(?:-(?P<g>[a-z]))?$")
 SECTIONS = {
     "opening": ["## Summary", "## Arguments the user has heard", "## Proposed Dimensions", "## Evidence Requests"],
@@ -114,32 +114,32 @@ def audit_result(text: str) -> str:
     """The Auditor's Result, or "not audited"; "unparsed" when the Result line is missing or malformed."""
     if not audit_field(text, "Quote found"):
         return "not audited"
-    m = re.match(r"(passed|partial|failed)\b", audit_field(text, "Result"), re.I)
-    return m.group(1).lower() if m else "unparsed"
+    match = re.match(r"(passed|partial|failed)\b", audit_field(text, "Result"), re.I)
+    return match.group(1).lower() if match else "unparsed"
 
 
 def check_audits(evidence: Mapping[str, EvidenceFile]) -> list[str]:
     """Returns the problems found in the audited Evidence files: audit fields whose values are not among the allowed ones."""
     problems: list[str] = []
-    for eid, ev in evidence.items():
-        text = ev.text
+    for evidence_id, evidence_file in evidence.items():
+        text = evidence_file.text
         if not audit_field(text, "Quote found") and not audit_field(text, "Result"):
             continue
         for field, allowed in AUDIT_VALUES.items():
-            v = audit_field(text, field)
-            if not re.match(rf"(?:{'|'.join(allowed)})\b", v, re.I if field != "Source Tier" else 0):
-                problems.append(f"BADAUDIT {eid}: {field} should start with {' | '.join(allowed)}, is '{v[:40]}'")
+            value = audit_field(text, field)
+            if not re.match(rf"(?:{'|'.join(allowed)})\b", value, re.I if field != "Source Tier" else 0):
+                problems.append(f"BADAUDIT {evidence_id}: {field} should start with {' | '.join(allowed)}, is '{value[:40]}'")
     return problems
 
 
 def dimensions(folder: Path) -> set[str]:
     """Returns the dimension names listed in the motion file, or an empty set when there is no motion file."""
-    m = folder / "motion.md"
-    if not m.exists():
+    motion_path = folder / "motion.md"
+    if not motion_path.exists():
         return set()
-    text = m.read_text(encoding="utf-8")
-    sec = re.search(r"^## Dimensions\s*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
-    return {d.strip() for d in re.findall(r"^\s*\d+\.\s+\*\*(.+?)\*\*", sec.group(1) if sec else "", re.M)}
+    text = motion_path.read_text(encoding="utf-8")
+    dimensions_section = re.search(r"^## Dimensions\s*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    return {dimension.strip() for dimension in re.findall(r"^\s*\d+\.\s+\*\*(.+?)\*\*", dimensions_section.group(1) if dimensions_section else "", re.M)}
 
 
 def check_cases(folder: Path) -> list[str]:
@@ -148,52 +148,52 @@ def check_cases(folder: Path) -> list[str]:
     defined: dict[str, str] = {}  # Claim ID -> file:line
     opening_claims: dict[tuple[str, str | None], list[str]] = {}
     answered: dict[tuple[str, str | None], set[str]] = {}
-    dims = dimensions(folder)
-    for f in sorted(folder.glob("*.md")):
-        fm = FILE_RE.match(f.stem)
-        if not fm:
+    known_dimensions = dimensions(folder)
+    for case_path in sorted(folder.glob("*.md")):
+        file_match = FILE_RE.match(case_path.stem)
+        if not file_match:
             continue
-        text = f.read_text(encoding="utf-8")
+        text = case_path.read_text(encoding="utf-8")
         lines = text.splitlines()
-        headings = {ln.strip() for ln in lines if ln.startswith("## ")}
-        for h in SECTIONS[fm["stage"]]:
-            if h not in headings:
-                problems.append(f"SECTION {f.name}: missing '{h}'")
-        prefix = fm["side"].upper() + (f"-{fm['g'].upper()}" if fm["g"] else "")
-        key = (fm["side"], fm["g"])
-        for i, ln in enumerate(lines, 1):
-            if re.match(rf"^\*\*{CID}\*\*", ln):
-                m = CLAIM_RE.match(ln)
-                if not m:
-                    problems.append(f"BADCLAIM {f.name}:{i}: format — {ln[:120]}")
+        headings = {line.strip() for line in lines if line.startswith("## ")}
+        for heading in SECTIONS[file_match["stage"]]:
+            if heading not in headings:
+                problems.append(f"SECTION {case_path.name}: missing '{heading}'")
+        prefix = file_match["side"].upper() + (f"-{file_match['g'].upper()}" if file_match["g"] else "")
+        key = (file_match["side"], file_match["g"])
+        for line_number, line in enumerate(lines, 1):
+            if re.match(rf"^\*\*{CLAIM_ID_PATTERN}\*\*", line):
+                match = CLAIM_RE.match(line)
+                if not match:
+                    problems.append(f"BADCLAIM {case_path.name}:{line_number}: format — {line[:120]}")
                     continue
-                cid = m["id"]
-                if not re.fullmatch(rf"{prefix}-\d+", cid):
-                    problems.append(f"BADCLAIM {f.name}:{i}: {cid} does not use this file's prefix {prefix}")
-                if dims and m["dim"] not in dims:
-                    problems.append(f"BADCLAIM {f.name}:{i}: {cid} names unknown Dimension '{m['dim']}'")
-                if m["type"] != "Value" and not (m["ev"] or m["pend"]):
-                    problems.append(f"BADCLAIM {f.name}:{i}: {cid} is {m['type']} but cites no Evidence")
+                claim_id = match["id"]
+                if not re.fullmatch(rf"{prefix}-\d+", claim_id):
+                    problems.append(f"BADCLAIM {case_path.name}:{line_number}: {claim_id} does not use this file's prefix {prefix}")
+                if known_dimensions and match["dim"] not in known_dimensions:
+                    problems.append(f"BADCLAIM {case_path.name}:{line_number}: {claim_id} names unknown Dimension '{match['dim']}'")
+                if match["type"] != "Value" and not (match["ev"] or match["pend"]):
+                    problems.append(f"BADCLAIM {case_path.name}:{line_number}: {claim_id} is {match['type']} but cites no Evidence")
                 # A later Stage may restate a Claim under its existing ID (the restatement
                 # supersedes); only a second definition within one file is a duplicate.
-                if cid in defined and defined[cid].split(":")[0] == f.name:
-                    problems.append(f"DUPLICATE {cid}: {defined[cid]} and {f.name}:{i}")
-                defined[cid] = f"{f.name}:{i}"
-                if fm["stage"] == "opening":
-                    opening_claims.setdefault(key, []).append(cid)
-            elif ln.startswith("**Re "):
-                m = RESP_RE.match(ln)
-                if not m:
-                    problems.append(f"BADRESPONSE {f.name}:{i}: {ln[:120]}")
-                elif fm["stage"] == "rebuttal":
-                    answered.setdefault(key, set()).add(m["id"])
-            elif ln.startswith("**R-") and not REQ_RE.match(ln):
-                problems.append(f"BADREQUEST {f.name}:{i}: {ln[:120]}")
-    for (side, g), got in answered.items():
-        opp = ("con" if side == "pro" else "pro", g)
-        missing = [c for c in opening_claims.get(opp, []) if c not in got]
+                if claim_id in defined and defined[claim_id].split(":")[0] == case_path.name:
+                    problems.append(f"DUPLICATE {claim_id}: {defined[claim_id]} and {case_path.name}:{line_number}")
+                defined[claim_id] = f"{case_path.name}:{line_number}"
+                if file_match["stage"] == "opening":
+                    opening_claims.setdefault(key, []).append(claim_id)
+            elif line.startswith("**Re "):
+                match = RESP_RE.match(line)
+                if not match:
+                    problems.append(f"BADRESPONSE {case_path.name}:{line_number}: {line[:120]}")
+                elif file_match["stage"] == "rebuttal":
+                    answered.setdefault(key, set()).add(match["id"])
+            elif line.startswith("**R-") and not REQ_RE.match(line):
+                problems.append(f"BADREQUEST {case_path.name}:{line_number}: {line[:120]}")
+    for (side, variant), answered_ids in answered.items():
+        opposing_key = ("con" if side == "pro" else "pro", variant)
+        missing = [claim_id for claim_id in opening_claims.get(opposing_key, []) if claim_id not in answered_ids]
         if missing:
-            name = f"2-rebuttal-{side}{'-' + g if g else ''}.md"
+            name = f"2-rebuttal-{side}{'-' + variant if variant else ''}.md"
             problems.append(f"UNANSWERED {name}: {', '.join(missing)}")
     return problems
 
@@ -210,21 +210,21 @@ NOT_SHOWN_WORDS = ("Not shown", "Ni prikazano")
 
 def any_word(words: Mapping[str, Iterable[str]]) -> str:
     """A regex alternative of every word in a {key: words} map."""
-    return "|".join(re.escape(w) for ws in words.values() for w in ws)
+    return "|".join(re.escape(word) for group_words in words.values() for word in group_words)
 
 
 TURN_RE = re.compile(rf"^\*\*(?P<side>{any_word(SIDE_WORDS)}) · (?P<stage>{any_word(STAGE_WORDS)})\*\*\s*$")
 # a bold line that starts with a Side word but is not a valid turn header ("**Pro · Rebuttal:**")
 NEAR_TURN_RE = re.compile(rf"^\*\*(?:{any_word(SIDE_WORDS)})\b.*\*\*\s*$")
-ITEM = rf"(?:Re )?{CID}"
+ITEM = rf"(?:Re )?{CLAIM_ID_PATTERN}"
 IDLINE_RE = re.compile(rf"^\((?P<shown>{ITEM}(?:, {ITEM})*)(?:; (?:{'|'.join(NOT_SHOWN_WORDS)}): (?P<hidden>{ITEM}(?:, {ITEM})*))?\)\s*$")
 # A Claim header as the record holds it; a restatement may carry a note after the ID ("**CON-A-2 (restated)**")
-CLAIM_ANY_RE = re.compile(rf"^\*\*(?P<id>{CID})(?: \([^)]*\))?\*\* · Dimension: (?P<dim>.+?) · Type: \w+(?P<rest>.*)$")
-RESP_ANY_RE = re.compile(rf"^\*\*Re (?P<id>{CID})\*\* · (?:Rebut|Mitigate|Concede)(?P<rest>.*)$")
+CLAIM_ANY_RE = re.compile(rf"^\*\*(?P<id>{CLAIM_ID_PATTERN})(?: \([^)]*\))?\*\* · Dimension: (?P<dim>.+?) · Type: \w+(?P<rest>.*)$")
+RESP_ANY_RE = re.compile(rf"^\*\*Re (?P<id>{CLAIM_ID_PATTERN})\*\* · (?:Rebut|Mitigate|Concede)(?P<rest>.*)$")
 
 
-def _canon(word: str, words: Mapping[str, Iterable[str]]) -> str:
-    return next(k for k, ws in words.items() if word in ws)
+def _canonical_key(word: str, words: Mapping[str, Iterable[str]]) -> str:
+    return next(key for key, accepted_words in words.items() if word in accepted_words)
 
 
 def parse_confrontation(text: str) -> list[Section]:
@@ -234,130 +234,130 @@ def parse_confrontation(text: str) -> list[Section]:
     sections: list[Section] = []
     bodies: dict[int, list[str]] = {}  # a Turn's line number -> its raw lines
     turn: Turn | None = None
-    for i, ln in enumerate(text.splitlines(), 1):
-        if ln.startswith("## "):
-            sections.append({"dim": ln[3:].strip(), "line": i, "turns": []})
+    for line_number, line in enumerate(text.splitlines(), 1):
+        if line.startswith("## "):
+            sections.append({"dim": line[3:].strip(), "line": line_number, "turns": []})
             turn = None
-        elif (m := TURN_RE.match(ln)) and sections:
-            turn = {"side": _canon(m["side"], SIDE_WORDS), "stage": _canon(m["stage"], STAGE_WORDS), "label": f"{m['side']} · {m['stage']}", "line": i,
+        elif (match := TURN_RE.match(line)) and sections:
+            turn = {"side": _canonical_key(match["side"], SIDE_WORDS), "stage": _canonical_key(match["stage"], STAGE_WORDS), "label": f"{match['side']} · {match['stage']}", "line": line_number,
                     "text": "", "shown": [], "hidden": [], "idline": False}
-            bodies[i] = []
+            bodies[line_number] = []
             sections[-1]["turns"].append(turn)
         elif turn is not None:
-            bodies[turn["line"]].append(ln)
-    for sec in sections:
-        for t in sec["turns"]:
-            lines = [ln for ln in bodies[t["line"]] if ln.strip() and not ln.lstrip().startswith("<!--")]
-            m = IDLINE_RE.match(lines[-1].strip()) if lines else None
-            if m:
-                t["idline"] = True
-                t["shown"] = m["shown"].split(", ")
-                t["hidden"] = m["hidden"].split(", ") if m["hidden"] else []
+            bodies[turn["line"]].append(line)
+    for section in sections:
+        for parsed_turn in section["turns"]:
+            lines = [line for line in bodies[parsed_turn["line"]] if line.strip() and not line.lstrip().startswith("<!--")]
+            match = IDLINE_RE.match(lines[-1].strip()) if lines else None
+            if match:
+                parsed_turn["idline"] = True
+                parsed_turn["shown"] = match["shown"].split(", ")
+                parsed_turn["hidden"] = match["hidden"].split(", ") if match["hidden"] else []
                 lines = lines[:-1]
-            t["text"] = "\n".join(lines)
+            parsed_turn["text"] = "\n".join(lines)
     return sections
 
 
 def record_items(folder: Path) -> dict[tuple[str, str], dict[str, RecordItem]]:
     """What each Side said at each Stage: {(side, stage): {item: RecordItem}}, where an item is a
     Claim ID ("PRO-3") or a response ("Re CON-3"). A response's Dimension is that of the Claim it answers."""
-    raw: dict[tuple[str, str], dict[str, tuple[str | None, set[str]]]] = {}  # a response's dim is None until resolved
+    unresolved_items: dict[tuple[str, str], dict[str, tuple[str | None, set[str]]]] = {}  # a response's dim is None until resolved
     claim_dim: dict[str, str] = {}
-    for f in sorted(folder.glob("*.md")):
-        fm = FILE_RE.match(f.stem)
-        if not fm:
+    for case_path in sorted(folder.glob("*.md")):
+        file_match = FILE_RE.match(case_path.stem)
+        if not file_match:
             continue
-        key = (fm["side"].upper(), fm["stage"])
-        for ln in f.read_text(encoding="utf-8").splitlines():
-            if m := CLAIM_ANY_RE.match(ln):
-                claim_dim.setdefault(m["id"], m["dim"].strip())
-                raw.setdefault(key, {})[m["id"]] = (m["dim"].strip(), set(ID_RE.findall(m["rest"])))
-            elif m := RESP_ANY_RE.match(ln):
-                raw.setdefault(key, {})[f"Re {m['id']}"] = (None, set(ID_RE.findall(m["rest"])))
-    return {key: {it: RecordItem(claim_dim.get(it[3:], "?") if dim is None else dim, ev) for it, (dim, ev) in got.items()}
-            for key, got in raw.items()}
+        key = (file_match["side"].upper(), file_match["stage"])
+        for line in case_path.read_text(encoding="utf-8").splitlines():
+            if match := CLAIM_ANY_RE.match(line):
+                claim_dim.setdefault(match["id"], match["dim"].strip())
+                unresolved_items.setdefault(key, {})[match["id"]] = (match["dim"].strip(), set(ID_RE.findall(match["rest"])))
+            elif match := RESP_ANY_RE.match(line):
+                unresolved_items.setdefault(key, {})[f"Re {match['id']}"] = (None, set(ID_RE.findall(match["rest"])))
+    return {key: {item: RecordItem(claim_dim.get(item[3:], "?") if dim is None else dim, evidence_ids) for item, (dim, evidence_ids) in items_by_name.items()}
+            for key, items_by_name in unresolved_items.items()}
 
 
 def check_mirror(original: list[Section], path: Path) -> list[str]:
     """A translated Confrontation has the original's sections and turns, with the same IDs and Evidence."""
-    def shape(t: Turn) -> tuple[str, str, list[str], list[str], list[str]]:
-        return t["side"], t["stage"], t["shown"], t["hidden"], sorted(set(ID_RE.findall(t["text"])))
+    def shape(turn: Turn) -> tuple[str, str, list[str], list[str], list[str]]:
+        return turn["side"], turn["stage"], turn["shown"], turn["hidden"], sorted(set(ID_RE.findall(turn["text"])))
     sections = parse_confrontation(path.read_text(encoding="utf-8"))
     if len(sections) != len(original):
         return [f"CONFRONTATION {path.name}: {len(sections)} sections, but confrontation.md has {len(original)}"]
     problems: list[str] = []
-    for sec, orig in zip(sections, original, strict=False):
-        if [shape(t) for t in sec["turns"]] == [shape(t) for t in orig["turns"]]:
+    for section, original_section in zip(sections, original, strict=False):
+        if [shape(turn) for turn in section["turns"]] == [shape(turn) for turn in original_section["turns"]]:
             continue
-        bad = next((t for t, o in zip(sec["turns"], orig["turns"], strict=False) if shape(t) != shape(o)), None)
-        where = f"{bad['line']}: {sec['dim']}, {bad['label']}" if bad else f"{sec['line']}: {sec['dim']}"
-        problems.append(f"CONFRONTATION {path.name}:{where}: does not mirror '{orig['dim']}' in confrontation.md "
+        mismatched_turn = next((turn for turn, original_turn in zip(section["turns"], original_section["turns"], strict=False) if shape(turn) != shape(original_turn)), None)
+        where = f"{mismatched_turn['line']}: {section['dim']}, {mismatched_turn['label']}" if mismatched_turn else f"{section['line']}: {section['dim']}"
+        problems.append(f"CONFRONTATION {path.name}:{where}: does not mirror '{original_section['dim']}' in confrontation.md "
                         "(turns, IDs and Evidence must be the same)")
     return problems
 
 
-def check_confrontation(folder: Path, outdir: Path, evidence: Mapping[str, EvidenceFile]) -> list[str]:
+def check_confrontation(folder: Path, output_dir: Path, evidence: Mapping[str, EvidenceFile]) -> list[str]:
     """CONFRONTATION problems in outputs/confrontation.md; evidence is {id: EvidenceFile}."""
-    p = outdir / "confrontation.md"
-    if not p.exists():
+    path = output_dir / "confrontation.md"
+    if not path.exists():
         return []
     problems: list[str] = []
     items = record_items(folder)
-    dims = dimensions(folder)
-    text = p.read_text(encoding="utf-8")
+    known_dimensions = dimensions(folder)
+    text = path.read_text(encoding="utf-8")
     sections = parse_confrontation(text)
-    for i, ln in enumerate(text.splitlines(), 1):
-        if NEAR_TURN_RE.match(ln) and not TURN_RE.match(ln):
-            problems.append(f"CONFRONTATION {p.name}:{i}: '{ln.strip()}' is not a turn header; write **<Side> · <Stage>**, e.g. **Pro · Rebuttal**")
+    for line_number, line in enumerate(text.splitlines(), 1):
+        if NEAR_TURN_RE.match(line) and not TURN_RE.match(line):
+            problems.append(f"CONFRONTATION {path.name}:{line_number}: '{line.strip()}' is not a turn header; write **<Side> · <Stage>**, e.g. **Pro · Rebuttal**")
     order = [(stage, side) for stage in STAGES for side in SIDES]
-    for sec in sections:
-        dim = sec["dim"]
-        if dims and dim not in dims:
-            problems.append(f"CONFRONTATION {p.name}:{sec['line']}: '{dim}' is not a Dimension in motion.md")
+    for section in sections:
+        dim = section["dim"]
+        if known_dimensions and dim not in known_dimensions:
+            problems.append(f"CONFRONTATION {path.name}:{section['line']}: '{dim}' is not a Dimension in motion.md")
         last = -1
-        for t in sec["turns"]:
-            name = f"{t['side'].title()} {t['stage'].title()}"
-            where = f"CONFRONTATION {p.name}:{t['line']}: {dim}, {name}"
-            pos = order.index((t["stage"], t["side"]))
-            if pos <= last:
+        for section_turn in section["turns"]:
+            name = f"{section_turn['side'].title()} {section_turn['stage'].title()}"
+            where = f"CONFRONTATION {path.name}:{section_turn['line']}: {dim}, {name}"
+            position = order.index((section_turn["stage"], section_turn["side"]))
+            if position <= last:
                 problems.append(f"{where}: out of record order (Pro, then Con, at Opening, Rebuttal, Rejoinder), or a second {name} turn")
-            last = max(last, pos)
-            if not t["idline"]:
+            last = max(last, position)
+            if not section_turn["idline"]:
                 problems.append(f"{where}: does not end with an ID line, e.g. (PRO-1, Re CON-2; Not shown: PRO-3)")
-            if len(t["shown"]) > 3:
-                problems.append(f"{where}: paraphrases {len(t['shown'])} items; at most 3, the rest go under Not shown")
-        turns = {(t["side"], t["stage"]): t for t in sec["turns"]}
+            if len(section_turn["shown"]) > 3:
+                problems.append(f"{where}: paraphrases {len(section_turn['shown'])} items; at most 3, the rest go under Not shown")
+        turns = {(section_turn["side"], section_turn["stage"]): section_turn for section_turn in section["turns"]}
         for stage in STAGES:
             for side in SIDES:
-                said = {it: v for it, v in items.get((side, stage), {}).items() if v.dim == dim}
+                said = {item: record_item for item, record_item in items.get((side, stage), {}).items() if record_item.dim == dim}
                 name = f"{side.title()} {stage.title()}"
                 turn = turns.get((side, stage))
                 if turn is None:
                     if said:
-                        problems.append(f"CONFRONTATION {p.name}:{sec['line']}: {dim}: no {name} turn, but the record has {', '.join(said)}")
+                        problems.append(f"CONFRONTATION {path.name}:{section['line']}: {dim}: no {name} turn, but the record has {', '.join(said)}")
                     continue
-                where = f"CONFRONTATION {p.name}:{turn['line']}: {dim}, {name}"
-                for it in turn["shown"] + turn["hidden"]:
-                    if it not in said:
-                        problems.append(f"{where}: {it} is not a {side.title()} {stage} item in this Dimension")
-                missing = [it for it in said if it not in turn["shown"] + turn["hidden"]]
+                where = f"CONFRONTATION {path.name}:{turn['line']}: {dim}, {name}"
+                for item in turn["shown"] + turn["hidden"]:
+                    if item not in said:
+                        problems.append(f"{where}: {item} is not a {side.title()} {stage} item in this Dimension")
+                missing = [item for item in said if item not in turn["shown"] + turn["hidden"]]
                 if missing:
                     problems.append(f"{where}: {', '.join(missing)} neither paraphrased nor listed under Not shown")
-                backing = {e for it in turn["shown"] if it in said for e in said[it].evidence}
-                for eid in dict.fromkeys(ID_RE.findall(turn["text"])):
-                    if eid not in evidence:
-                        problems.append(f"{where}: {eid} has no Evidence file")
-                    elif audit_result(evidence[eid].text) == "failed":
-                        problems.append(f"{where}: {eid} failed the Audit")
-                    elif eid not in backing:
-                        problems.append(f"{where}: {eid} is cited by none of {', '.join(turn['shown']) or 'the items it paraphrases'}")
-    for tp in sorted(outdir.glob("confrontation-*.md")):
-        if re.fullmatch(r"confrontation-[a-z]{2,3}", tp.stem):  # a translation; not the Checker's confrontation-check.md
-            problems += check_mirror(sections, tp)
-    covered = {sec["dim"] for sec in sections}
-    for d in sorted({v.dim for got in items.values() for v in got.values()} - covered):
-        if not dims or d in dims:
-            problems.append(f"CONFRONTATION {p.name}: Dimension '{d}' has Claims in the record but no section")
+                backing = {cited_id for item in turn["shown"] if item in said for cited_id in said[item].evidence}
+                for evidence_id in dict.fromkeys(ID_RE.findall(turn["text"])):
+                    if evidence_id not in evidence:
+                        problems.append(f"{where}: {evidence_id} has no Evidence file")
+                    elif audit_result(evidence[evidence_id].text) == "failed":
+                        problems.append(f"{where}: {evidence_id} failed the Audit")
+                    elif evidence_id not in backing:
+                        problems.append(f"{where}: {evidence_id} is cited by none of {', '.join(turn['shown']) or 'the items it paraphrases'}")
+    for translation_path in sorted(output_dir.glob("confrontation-*.md")):
+        if re.fullmatch(r"confrontation-[a-z]{2,3}", translation_path.stem):  # a translation; not the Checker's confrontation-check.md
+            problems += check_mirror(sections, translation_path)
+    covered = {section["dim"] for section in sections}
+    for dimension in sorted({record_item.dim for items_of_stage in items.values() for record_item in items_of_stage.values()} - covered):
+        if not known_dimensions or dimension in known_dimensions:
+            problems.append(f"CONFRONTATION {path.name}: Dimension '{dimension}' has Claims in the record but no section")
     return problems
 
 
@@ -371,46 +371,46 @@ def main() -> None:
         sys.exit(2)
     folder = Path(sys.argv[1])
     folder = folder / "agent" if (folder / "agent").is_dir() else folder  # a project folder, or its agent/
-    ev_dir = folder / "evidence"
-    if not ev_dir.is_dir():
+    evidence_dir = folder / "evidence"
+    if not evidence_dir.is_dir():
         print(f"{folder} is not a debate folder: it has no evidence/", file=sys.stderr)
         sys.exit(2)
     evidence: dict[str, EvidenceFile] = {}
-    for f in sorted(ev_dir.glob("E-*.md")) if ev_dir.exists() else []:
-        text = f.read_text(encoding="utf-8")
-        evidence[f.stem] = EvidenceFile(frontmatter(text), text)
+    for file_path in sorted(evidence_dir.glob("E-*.md")) if evidence_dir.exists() else []:
+        text = file_path.read_text(encoding="utf-8")
+        evidence[file_path.stem] = EvidenceFile(frontmatter(text), text)
 
     cited_by: dict[str, set[str]] = {}  # evidence id -> set of case files
     # a revision archives the case files it replaces in history/<N>/; the earlier Report still cites their Evidence
-    for f in sorted(folder.glob("*.md")) + sorted(folder.glob("history/*/*.md")):
-        if not CASE_RE.match(f.name):
+    for file_path in sorted(folder.glob("*.md")) + sorted(folder.glob("history/*/*.md")):
+        if not CASE_RE.match(file_path.name):
             continue
-        name = f.relative_to(folder).with_suffix("").as_posix()
-        for eid in ID_RE.findall(f.read_text(encoding="utf-8")):
-            cited_by.setdefault(eid, set()).add(name)
+        name = file_path.relative_to(folder).with_suffix("").as_posix()
+        for evidence_id in ID_RE.findall(file_path.read_text(encoding="utf-8")):
+            cited_by.setdefault(evidence_id, set()).add(name)
 
-    for eid, ev in evidence.items():
-        fm = ev.frontmatter  # a calc cites the Evidence it computes from
-        if fm.get("kind") == "calc":
-            for i in ID_RE.findall(fm.get("inputs", "")):
-                cited_by.setdefault(i, set()).add(eid)
+    for evidence_id, evidence_file in evidence.items():
+        frontmatter_fields = evidence_file.frontmatter  # a calc cites the Evidence it computes from
+        if frontmatter_fields.get("kind") == "calc":
+            for input_id in ID_RE.findall(frontmatter_fields.get("inputs", "")):
+                cited_by.setdefault(input_id, set()).add(evidence_id)
 
-    rows = []
-    for eid, ev in evidence.items():
-        fm, text = ev.frontmatter, ev.text
-        rows.append(
+    ledger_rows = []
+    for evidence_id, evidence_file in evidence.items():
+        frontmatter_fields, text = evidence_file.frontmatter, evidence_file.text
+        ledger_rows.append(
             "| [{id}](evidence/{id}.md) | {by} | {title} | {pub} | {tier} | {found} | {cited} |".format(
-                id=eid,
-                by=fm.get("added_by", ""),
-                title=fm.get("title", "").replace("|", "/"),
-                pub=fm.get("publisher", "").replace("|", "/"),
+                id=evidence_id,
+                by=frontmatter_fields.get("added_by", ""),
+                title=frontmatter_fields.get("title", "").replace("|", "/"),
+                pub=frontmatter_fields.get("publisher", "").replace("|", "/"),
                 tier=audit_field(text, "Source Tier") or "—",
                 found=audit_result(text),
-                cited=", ".join(sorted(cited_by.get(eid, []))) or "—",
+                cited=", ".join(sorted(cited_by.get(evidence_id, []))) or "—",
             )
         )
 
-    out = [
+    ledger_lines = [
         "# Evidence Ledger",
         "",
         "Generated by scripts/ledger.py — do not edit by hand.",
@@ -419,33 +419,33 @@ def main() -> None:
         "",
         "| ID | Added by | Title | Publisher | Tier | Audit | Cited in |",
         "|---|---|---|---|---|---|---|",
-        *rows,
+        *ledger_rows,
         "",
     ]
-    (folder / "ledger.md").write_text("\n".join(out), encoding="utf-8")
+    (folder / "ledger.md").write_text("\n".join(ledger_lines), encoding="utf-8")
 
-    for eid in sorted(set(cited_by) - set(evidence)):
-        print(f"DANGLING {eid} cited in {', '.join(sorted(cited_by[eid]))}")
-    for eid in sorted(set(evidence) - set(cited_by)):
-        if not eid.startswith("E-PRIMARY"):
-            print(f"UNCITED {eid}")
-    for p in check_cases(folder):
-        print(p)
-    for p in check_audits(evidence):
-        print(p)
-    outdir = folder.parent / "outputs" if folder.name == "agent" else folder  # an older flat folder holds its outputs
-    for p in check_confrontation(folder, outdir, evidence):
-        print(p)
+    for evidence_id in sorted(set(cited_by) - set(evidence)):
+        print(f"DANGLING {evidence_id} cited in {', '.join(sorted(cited_by[evidence_id]))}")
+    for evidence_id in sorted(set(evidence) - set(cited_by)):
+        if not evidence_id.startswith("E-PRIMARY"):
+            print(f"UNCITED {evidence_id}")
+    for problem in check_cases(folder):
+        print(problem)
+    for problem in check_audits(evidence):
+        print(problem)
+    output_dir = folder.parent / "outputs" if folder.name == "agent" else folder  # an older flat folder holds its outputs
+    for problem in check_confrontation(folder, output_dir, evidence):
+        print(problem)
     tiers: dict[str, dict[str, list[str]]] = {}  # source_file -> {tier: [ids]}
-    for eid, ev in evidence.items():
-        fm, text = ev.frontmatter, ev.text
-        tier, src = audit_field(text, "Source Tier")[:1], fm.get("source_file", "")
-        if tier and src:
-            tiers.setdefault(src, {}).setdefault(tier, []).append(eid)
-    for src, by_tier in sorted(tiers.items()):
+    for evidence_id, evidence_file in evidence.items():
+        frontmatter_fields, text = evidence_file.frontmatter, evidence_file.text
+        tier, source_file = audit_field(text, "Source Tier")[:1], frontmatter_fields.get("source_file", "")
+        if tier and source_file:
+            tiers.setdefault(source_file, {}).setdefault(tier, []).append(evidence_id)
+    for source_file, by_tier in sorted(tiers.items()):
         if len(by_tier) > 1:
-            detail = "; ".join(f"{t}: {', '.join(ids)}" for t, ids in sorted(by_tier.items()))
-            print(f"TIERMIX {src} — {detail}")
+            detail = "; ".join(f"{tier}: {', '.join(evidence_ids)}" for tier, evidence_ids in sorted(by_tier.items()))
+            print(f"TIERMIX {source_file} — {detail}")
     print(f"ledger.md written: {len(evidence)} Evidence")
 
 

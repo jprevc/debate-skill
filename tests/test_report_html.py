@@ -23,14 +23,14 @@ def fresh_state() -> Iterator[None]:
     report_html.UI = report_html.STRINGS["en"]
 
 
-def report(settled: str, open_q: str, value_q: str, items: tuple[Sequence[str], Sequence[str], Sequence[str]]) -> str:
+def build_report_text(settled_label: str, open_label: str, value_label: str, block_items: tuple[Sequence[str], Sequence[str], Sequence[str]]) -> str:
     """A minimal Report whose one Dimension uses the given block labels."""
-    s, o, v = items
+    settled_items, open_items, value_items = block_items
     return (
         "# Report\n\n## 1. The Motion\n\ntext\n\n## 2. Bottom line by Dimension\n\n### Public finances\n\n"
-        f"**{settled}**:\n\n" + "".join(f"- {b}\n" for b in s) + "\n"
-        f"**{open_q}**:\n\n" + "".join(f"- {b}\n" for b in o) + "\n"
-        f"**{value_q}**:\n\n" + "".join(f"- {b}\n" for b in v) + "\n"
+        f"**{settled_label}**:\n\n" + "".join(f"- {item}\n" for item in settled_items) + "\n"
+        f"**{open_label}**:\n\n" + "".join(f"- {item}\n" for item in open_items) + "\n"
+        f"**{value_label}**:\n\n" + "".join(f"- {item}\n" for item in value_items) + "\n"
         "## 3. Strength of each case\n\n| | Pro | Con |\n"
     )
 
@@ -48,38 +48,38 @@ SL_ITEMS = (
 EXPECTED: list[report_html.Crux] = [{"dim": "Public finances", "settled": 2, "factual": ["leaning Pro", "unsettled"], "value": 1}]
 
 
-@pytest.mark.parametrize("labels,items", [
+@pytest.mark.parametrize("labels,block_items", [
     (("Settled", "Open questions", "Depends on your values"), EN_ITEMS),
     (("Ugotovljeno", "Odprta vprašanja", "Odvisno od vaših vrednot"), SL_ITEMS),
     (("Settled", "Factual Cruxes", "Value Cruxes"), EN_ITEMS),
     (("Ugotovljeno", "Dejstvena ključna vprašanja", "Vrednostna ključna vprašanja"), SL_ITEMS),
 ], ids=["new-en", "new-sl", "legacy-en", "legacy-sl"])
-def test_crux_map_reads_new_and_legacy_labels(labels: tuple[str, str, str], items: tuple[Sequence[str], Sequence[str], Sequence[str]]) -> None:
-    assert report_html.crux_map(report(*labels, items)) == EXPECTED
+def test_crux_map_reads_new_and_legacy_labels(labels: tuple[str, str, str], block_items: tuple[Sequence[str], Sequence[str], Sequence[str]]) -> None:
+    assert report_html.crux_map(build_report_text(*labels, block_items)) == EXPECTED
     assert report_html.problems == []
 
 
 def test_open_question_without_status_is_a_problem() -> None:
-    text = report("Settled", "Open questions", "Depends on your values", (["Fact"], ["**Unmarked?** — no status"], []))
+    text = build_report_text("Settled", "Open questions", "Depends on your values", (["Fact"], ["**Unmarked?** — no status"], []))
     report_html.crux_map(text)
     assert report_html.problems == ["STATUS Public finances: Open Question without '· Status: …' — **Unmarked?** — no status"]
 
 
-@pytest.mark.parametrize("lang,headers,tooltip", [
+@pytest.mark.parametrize("language,headers,tooltip", [
     ("en", ["Open questions", "Depends on your values"], "value question"),
     ("sl", ["Odprta vprašanja", "Odvisno od vaših vrednot"], "vrednostno vprašanje"),
 ])
-def test_crux_map_html_uses_new_wording(lang: str, headers: list[str], tooltip: str) -> None:
-    report_html.UI = report_html.STRINGS[lang]
-    out = report_html.record_charts({}, {}, {"PRO": 0, "CON": 0}, EXPECTED, {})
-    for h in headers:
-        assert f"<th>{h}</th>" in out
-    assert f'data-tip="{tooltip}"' in out
-    for old in ("Factual Cruxes", "Value Cruxes", "Dejstvena ključna", "Vrednostna ključna", "value crux"):
-        assert old not in out
+def test_crux_map_html_uses_new_wording(language: str, headers: list[str], tooltip: str) -> None:
+    report_html.UI = report_html.STRINGS[language]
+    charts_html = report_html.record_charts({}, {}, {"PRO": 0, "CON": 0}, EXPECTED, {})
+    for header in headers:
+        assert f"<th>{header}</th>" in charts_html
+    assert f'data-tip="{tooltip}"' in charts_html
+    for legacy_wording in ("Factual Cruxes", "Value Cruxes", "Dejstvena ključna", "Vrednostna ključna", "value crux"):
+        assert legacy_wording not in charts_html
 
 
-FIG = '<figure class="fig">CHART</figure>'
+FIGURE_HTML = '<figure class="fig">CHART</figure>'
 
 REPORT_WITH_LEAD = """# Debate Report: Should the act enter into force?
 
@@ -112,12 +112,12 @@ Text.
 
 
 def test_lead_paragraph_is_marked_and_sits_above_the_dimensions_figures() -> None:
-    body = report_html.render_body(REPORT_WITH_LEAD, {"Tax bands": [FIG]})
-    h3 = body.index('<section class="dim" id="dim-tax-bands"><h3>')
-    lead = body.index('<p class="lede">The act replaces')
-    fig = body.index(FIG)
-    settled = body.index('<strong class="blabel">Settled</strong>')
-    assert h3 < lead < fig < settled
+    body = report_html.render_body(REPORT_WITH_LEAD, {"Tax bands": [FIGURE_HTML]})
+    heading_position = body.index('<section class="dim" id="dim-tax-bands"><h3>')
+    lead_position = body.index('<p class="lede">The act replaces')
+    figure_position = body.index(FIGURE_HTML)
+    settled_position = body.index('<strong class="blabel">Settled</strong>')
+    assert heading_position < lead_position < figure_position < settled_position
 
 
 REPORT_WITHOUT_LEAD = REPORT_WITH_LEAD.replace(
@@ -125,8 +125,8 @@ REPORT_WITHOUT_LEAD = REPORT_WITH_LEAD.replace(
 
 
 def test_older_report_without_lead_keeps_figures_directly_under_the_heading() -> None:
-    body = report_html.render_body(REPORT_WITHOUT_LEAD, {"Tax bands": [FIG]})
-    assert f'<span class="dnum">2.1</span> Tax bands</h3>{FIG}' in body
+    body = report_html.render_body(REPORT_WITHOUT_LEAD, {"Tax bands": [FIGURE_HTML]})
+    assert f'<span class="dnum">2.1</span> Tax bands</h3>{FIGURE_HTML}' in body
     assert 'class="lede"' not in body
 
 
@@ -142,9 +142,9 @@ SLOVENIAN_DIMENSION = """## 2. Spodnja črta po dimenzijah
 
 def test_lead_paragraph_without_a_blank_line_before_settled_still_stays_apart_from_the_label() -> None:
     report = REPORT_WITH_LEAD.replace("E-PRIMARY-001.md).\n\n**Settled**", "E-PRIMARY-001.md).\n**Settled**")
-    body = report_html.render_body(report, {"Tax bands": [FIG]})
+    body = report_html.render_body(report, {"Tax bands": [FIGURE_HTML]})
     lead_end = body.index("</p>", body.index('<p class="lede">'))
-    assert lead_end < body.index(FIG) < body.index('<strong class="blabel">Settled</strong>')
+    assert lead_end < body.index(FIGURE_HTML) < body.index('<strong class="blabel">Settled</strong>')
 
 
 def test_a_slovenian_label_is_never_taken_for_a_lead_paragraph() -> None:
