@@ -19,7 +19,7 @@ BODY = ('import json\n'
         'print(json.dumps({"title": "Unemployment", "url": "https://example.org/une", "rows": rows}))\n')
 
 
-def run(*args: str) -> subprocess.CompletedProcess[str]:
+def run_evidence(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, str(SCRIPTS / "evidence.py"), *args], capture_output=True, text=True)
 
 
@@ -38,39 +38,39 @@ def script(tmp_path: Path) -> Path:
 
 def test_rows_are_cached_one_per_line_and_quoted_and_verified(folder: Path, script: Path) -> None:
     script.write_text(HEAD.format(deps="") + BODY, encoding="utf-8")
-    r = run("data", str(folder), str(script))
-    assert r.returncode == 0, r.stdout + r.stderr
+    completed = run_evidence("data", str(folder), str(script))
+    assert completed.returncode == 0, completed.stdout + completed.stderr
     cached = folder / "evidence" / "files" / "data" / "une-si.txt"
     assert cached.read_text(encoding="utf-8").splitlines() == [
         "geo | year | value", "geo: SI | year: 2023 | value: 3.7", "geo: SI | year: 2024 | value: 3"]
     assert cached.with_suffix(".py").exists()
-    r = run("quote", str(folder), str(cached), "2-2", "--id", "E-PRO-001", "--added-by", "PRO",
+    completed = run_evidence("quote", str(folder), str(cached), "2-2", "--id", "E-PRO-001", "--added-by", "PRO",
             "--stage", "opening", "--title", "t", "--publisher", "p", "--language", "en")
-    assert r.returncode == 0, r.stdout + r.stderr
+    assert completed.returncode == 0, completed.stdout + completed.stderr
     assert "url: https://example.org/une" in (folder / "evidence" / "E-PRO-001.md").read_text()
-    r = run("verify", str(folder), "--live")
-    assert "| E-PRO-001 | exact | exact | re-ran script |" in r.stdout
+    completed = run_evidence("verify", str(folder), "--live")
+    assert "| E-PRO-001 | exact | exact | re-ran script |" in completed.stdout
 
 
 def test_a_loose_pin_is_refused(folder: Path, script: Path) -> None:
     script.write_text(HEAD.format(deps='"sistat>=0.2"') + BODY, encoding="utf-8")
-    r = run("data", str(folder), str(script))
-    assert r.returncode != 0
-    assert "pin every dependency" in r.stdout + r.stderr
+    completed = run_evidence("data", str(folder), str(script))
+    assert completed.returncode != 0
+    assert "pin every dependency" in completed.stdout + completed.stderr
 
 
 def test_output_without_a_url_is_refused(folder: Path, script: Path) -> None:
     script.write_text(HEAD.format(deps="") + BODY.replace('"url": "https://example.org/une", ', ""),
                       encoding="utf-8")
-    r = run("data", str(folder), str(script))
-    assert r.returncode != 0
-    assert "'url'" in r.stdout
+    completed = run_evidence("data", str(folder), str(script))
+    assert completed.returncode != 0
+    assert "'url'" in completed.stdout
 
 
 def test_dependencies_are_read_from_the_script_block() -> None:
-    assert evidence._script_deps(HEAD.format(deps='"sistat==0.2.0", "pandas==2.3.3"')) == [
+    assert evidence._script_dependencies(HEAD.format(deps='"sistat==0.2.0", "pandas==2.3.3"')) == [
         "sistat==0.2.0", "pandas==2.3.3"]
-    assert evidence._script_deps("import json\n") is None
+    assert evidence._script_dependencies("import json\n") is None
 
 
 def test_missing_values_are_empty_and_columns_unioned() -> None:

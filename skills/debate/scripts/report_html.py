@@ -59,9 +59,9 @@ import markdown  # type: ignore[import-untyped]  # markdown ships no type stubs
 sys.path.insert(0, str(Path(__file__).parent))
 import numcheck  # noqa: E402
 from ledger import (  # noqa: E402
-    CID,
+    CLAIM_ID_PATTERN,
     CLAIM_RE,
-    EID,
+    EVIDENCE_ID_PATTERN,
     FILE_RE,
     audit_field,
     frontmatter,
@@ -119,7 +119,7 @@ Request = dict[str, Any]
 
 # A figure as the Judge wrote it in figures.json: parsed JSON, validated by check_figure, so the shape is not known up front.
 Figure = dict[str, Any]
-EVDIR = "evidence"  # the Evidence folder as seen from the page; set in main()
+EVIDENCE_FOLDER = "evidence"  # the Evidence folder as seen from the page; set in main()
 
 
 # ---------- interface language ----------
@@ -253,20 +253,20 @@ LANG_NAMES = {"english": "en", "en": "en", "slovenian": "sl", "slovene": "sl", "
 UI = STRINGS["en"]
 
 
-def translate_ui(k: str) -> Any:  # Any: the value is whatever kind of string table entry k names
+def translate_ui(key: str) -> Any:  # Any: the value is whatever kind of string table entry key names
     """Returns the report-language entry for the string-table key, or the key itself when the table has no such entry."""
-    return UI.get(k, k)
+    return UI.get(key, key)
 
 
 # Report markers accepted in any supported language, mapped to the canonical key
-STATUS_WORDS = {w: k for lang in STRINGS.values() for k in STATUS for w in (k, lang[k])}
+STATUS_WORDS = {word: status for lang in STRINGS.values() for status in STATUS for word in (status, lang[status])}
 STATUS_RE = "|".join(sorted(map(re.escape, STATUS_WORDS), key=len, reverse=True))
 STATUS_MARK = rf"· (?:Status|Stanje): ({STATUS_RE})\b(?: \([^)]*\))?"
 BLOCKS = ("Settled", "Open questions", "Value questions")
 # Labels older Reports used before Open Questions and Value Questions were renamed; still read.
 LEGACY_LABELS = {"Factual Cruxes": "Open questions", "Dejstvena ključna vprašanja": "Open questions",
                  "Value Cruxes": "Value questions", "Vrednostna ključna vprašanja": "Value questions"}
-LABEL_WORDS = {lang[f"label_{k}"]: k for lang in STRINGS.values() for k in BLOCKS} | LEGACY_LABELS
+LABEL_WORDS = {lang[f"label_{block}"]: block for lang in STRINGS.values() for block in BLOCKS} | LEGACY_LABELS
 LABEL_RE = "|".join(sorted(map(re.escape, LABEL_WORDS), key=len, reverse=True))
 
 
@@ -274,10 +274,10 @@ LABEL_RE = "|".join(sorted(map(re.escape, LABEL_WORDS), key=len, reverse=True))
 
 def section(text: str, name: str) -> str:
     """Returns the quoted (`>`) lines of the `## name` section as one text, or an empty string when the section is missing."""
-    m = re.search(rf"^## {re.escape(name)}\s*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
-    if not m:
+    match = re.search(rf"^## {re.escape(name)}\s*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    if not match:
         return ""
-    return "\n".join(ln[1:].strip() for ln in m.group(1).splitlines() if ln.startswith(">") and ln[1:].strip()).strip()
+    return "\n".join(line[1:].strip() for line in match.group(1).splitlines() if line.startswith(">") and line[1:].strip()).strip()
 
 
 def audit_result(text: str) -> str:
@@ -285,44 +285,44 @@ def audit_result(text: str) -> str:
     found = audit_field(text, "Quote found").lower()
     if not found:
         return "not audited"
-    m = re.match(r"(passed|partial|failed)\b", audit_field(text, "Result"), re.I)
-    if m:  # the Auditor's own verdict (debates audited before the Result line existed fall through)
-        return m.group(1).lower()
+    match = re.match(r"(passed|partial|failed)\b", audit_field(text, "Result"), re.I)
+    if match:  # the Auditor's own verdict (debates audited before the Result line existed fall through)
+        return match.group(1).lower()
     return infer_result(found, audit_field(text, "Supports"), audit_field(text, "Cherry-picked").lower())
 
 
-def infer_result(found: str, sup: str, cherry: str) -> str:
+def infer_result(found: str, supports_field: str, cherry_picked: str) -> str:
     """Read the verdict out of the free-text fields, by the rule in prompts/auditor.md step 5."""
     # the verdict is the first word after each Claim ID ("CON-C-9 yes: …", "Re PRO-D-11 (Pro) partly");
     # words later in the reason ("(Austria: no maximum)") are not verdicts
-    supports = [s.lower() for s in re.findall(rf"\b{CID}(?:\s*\([^)]{{1,20}}\))?\s*:?\s*(yes|partly|no)\b", sup, re.I)]
+    supports = [verdict.lower() for verdict in re.findall(rf"\b{CLAIM_ID_PATTERN}(?:\s*\([^)]{{1,20}}\))?\s*:?\s*(yes|partly|no)\b", supports_field, re.I)]
     # a second verdict inside one entry: "PRO-B-3 yes for Germany's figure; partly for 'a standard instrument'"
-    supports += [s.lower() for s in re.findall(r"(?:^|;\s*)(partly|no) for\b", sup, re.I)]
-    if not supports and re.match(r"(yes|partly|no)\b", sup, re.I):
-        supports = [sup.split()[0].lower()]
-    if found.startswith("no") or (supports and all(s == "no" for s in supports)):
+    supports += [verdict.lower() for verdict in re.findall(r"(?:^|;\s*)(partly|no) for\b", supports_field, re.I)]
+    if not supports and re.match(r"(yes|partly|no)\b", supports_field, re.I):
+        supports = [supports_field.split()[0].lower()]
+    if found.startswith("no") or (supports and all(verdict == "no" for verdict in supports)):
         return "failed"
-    if found.startswith("partial") or cherry.startswith(("yes", "partly", "partially")) or any(s != "yes" for s in supports):
+    if found.startswith("partial") or cherry_picked.startswith(("yes", "partly", "partially")) or any(verdict != "yes" for verdict in supports):
         return "partial"
     return "passed"
 
 
 def load_evidence(folder: Path) -> dict[str, Evidence]:
     """Returns the debate's Evidence files, read from its evidence folder, keyed by Evidence ID."""
-    ev: dict[str, Evidence] = {}
-    for f in sorted((folder / "evidence").glob("E-*.md")):
-        text = f.read_text(encoding="utf-8")
-        fm = frontmatter(text)
-        by = fm.get("added_by", "").upper()
+    evidence_by_id: dict[str, Evidence] = {}
+    for path in sorted((folder / "evidence").glob("E-*.md")):
+        text = path.read_text(encoding="utf-8")
+        metadata = frontmatter(text)
+        added_by = metadata.get("added_by", "").upper()
         tier = audit_field(text, "Source Tier").upper()[:1]
-        ev[f.stem] = {
-            "id": f.stem,
-            "side": next((s for s in SIDES if by.startswith(s)), "OTHER"),
-            "title": fm.get("title", ""),
-            "publisher": fm.get("publisher", ""),
-            "published": fm.get("published", ""),
-            "url": fm.get("url", ""),
-            "archive_url": fm.get("archive_url", ""),
+        evidence_by_id[path.stem] = {
+            "id": path.stem,
+            "side": next((side for side in SIDES if added_by.startswith(side)), "OTHER"),
+            "title": metadata.get("title", ""),
+            "publisher": metadata.get("publisher", ""),
+            "published": metadata.get("published", ""),
+            "url": metadata.get("url", ""),
+            "archive_url": metadata.get("archive_url", ""),
             "quote": section(text, "Quote"),
             "translation": section(text, "Translation"),
             "tier": tier if tier in TIERS else "",
@@ -333,35 +333,35 @@ def load_evidence(folder: Path) -> dict[str, Evidence]:
             "cherry": audit_field(text, "Cherry-picked"),
             "funder": audit_field(text, "Funder/affiliation"),
             "notes": audit_field(text, "Notes"),
-            "kind": fm.get("kind", ""),
+            "kind": metadata.get("kind", ""),
             # for the NUMBER check of figure values
             "numbers": numcheck.evidence_numbers(text),
-            "calc_result": numcheck.find_numbers(fm.get("result", ""), quantities_only=False),
+            "calc_result": numcheck.find_numbers(metadata.get("result", ""), quantities_only=False),
         }
-    return ev
+    return evidence_by_id
 
 
 def load_cases(folder: Path) -> tuple[dict[str, Claim], dict[str, int]]:
     """Returns the debate's claims keyed by ID, and the number of concessions per side."""
     claims: dict[str, Claim] = {}
-    concessions = {s: 0 for s in SIDES}
-    for f in sorted(folder.glob("*.md")):
-        fm = FILE_RE.match(f.stem)
-        if not fm:
+    concessions = {side: 0 for side in SIDES}
+    for path in sorted(folder.glob("*.md")):
+        filename_match = FILE_RE.match(path.stem)
+        if not filename_match:
             continue
-        side = fm["side"].upper()
-        for ln in f.read_text(encoding="utf-8").splitlines():
-            m = CLAIM_RE.match(ln)
-            if m:
-                claims[m["id"]] = {"side": side, "type": m["type"], "pending": bool(m["pend"])}
-            elif ln.startswith("**Re ") and "· Concede" in ln:
+        side = filename_match["side"].upper()
+        for line in path.read_text(encoding="utf-8").splitlines():
+            claim_match = CLAIM_RE.match(line)
+            if claim_match:
+                claims[claim_match["id"]] = {"side": side, "type": claim_match["type"], "pending": bool(claim_match["pend"])}
+            elif line.startswith("**Re ") and "· Concede" in line:
                 concessions[side] += 1
     return claims, concessions
 
 
-REQ_COLS = {"ID": "ids", "Priority": "priority", "For": "for", "Status": "status", "Needed": "needed",
+REQUEST_COLUMNS = {"ID": "ids", "Priority": "priority", "For": "for", "Status": "status", "Needed": "needed",
             "Tried": "tried", "Where": "where", "Effort": "effort", "Fulfilled by": "fulfilled"}
-REQ_STATUS = ("open", "unavailable", "partial")  # the unmet ones, in the order they are listed
+REQUEST_STATUSES = ("open", "unavailable", "partial")  # the unmet ones, in the order they are listed
 
 
 def unmet_requests(state_text: str) -> list[Request] | None:
@@ -369,158 +369,158 @@ def unmet_requests(state_text: str) -> list[Request] | None:
 
     None when state.md has no Evidence Requests table, which is not the same as every request met.
     """
-    m = re.search(r"^## Evidence Requests\s*\n(.*?)(?=^## |\Z)", state_text, re.S | re.M)
-    rows = [ln.strip().strip("|").split("|") for ln in (m.group(1) if m else "").splitlines() if ln.strip().startswith("|")]
+    section_match = re.search(r"^## Evidence Requests\s*\n(.*?)(?=^## |\Z)", state_text, re.S | re.M)
+    rows = [line.strip().strip("|").split("|") for line in (section_match.group(1) if section_match else "").splitlines() if line.strip().startswith("|")]
     if not rows:
         return None
-    keys = [REQ_COLS.get(c.strip()) for c in rows[0]]
-    out: list[Request] = []
+    column_keys = [REQUEST_COLUMNS.get(cell.strip()) for cell in rows[0]]
+    requests: list[Request] = []
     for cells in rows[1:]:
-        if all(set(c.strip()) <= set("-: ") for c in cells):
+        if all(set(cell.strip()) <= set("-: ") for cell in cells):
             continue
-        raw: dict[str, Any] = {k: "" for k in REQ_COLS.values()}
-        raw.update({k: c.strip() for k, c in zip(keys, cells, strict=False) if k})
-        r: Request = raw
-        r["ids"] = [i.strip() for i in re.sub(r"\s*\(merged\)\s*$", "", r["ids"], flags=re.I).split("+")]
+        fields: dict[str, Any] = {key: "" for key in REQUEST_COLUMNS.values()}
+        fields.update({key: cell.strip() for key, cell in zip(column_keys, cells, strict=False) if key})
+        request: Request = fields
+        request["ids"] = [evidence_id.strip() for evidence_id in re.sub(r"\s*\(merged\)\s*$", "", request["ids"], flags=re.I).split("+")]
         # the status is read by its leading word, in any case: "Fulfilled", "unavailable (user declined)";
         # the older "fulfilled (partial)" means partial
-        word_m = re.match(r"[a-z-]*", r["status"].lower())
-        word = word_m.group(0) if word_m else ""
-        r["status"] = "partial" if re.match(r"fulfilled\s*\(partial", r["status"], re.I) else (word or r["status"])
-        missing = re.search(r"\bStill missing:\s*(.*)", r["fulfilled"], re.I | re.S)
-        r["missing"] = missing.group(1).strip() if missing else ""
-        if r["status"] == "fulfilled":
+        word_match = re.match(r"[a-z-]*", request["status"].lower())
+        word = word_match.group(0) if word_match else ""
+        request["status"] = "partial" if re.match(r"fulfilled\s*\(partial", request["status"], re.I) else (word or request["status"])
+        missing = re.search(r"\bStill missing:\s*(.*)", request["fulfilled"], re.I | re.S)
+        request["missing"] = missing.group(1).strip() if missing else ""
+        if request["status"] == "fulfilled":
             continue
-        if r["status"] not in REQ_STATUS:
-            problems.append(f"REQUEST {' + '.join(r['ids'])}: status '{r['status']}' is not one of "
+        if request["status"] not in REQUEST_STATUSES:
+            problems.append(f"REQUEST {' + '.join(request['ids'])}: status '{request['status']}' is not one of "
                             f"open, partial, fulfilled, unavailable; shown as open")
-            r["status"] = "open"
-        out.append(r)
+            request["status"] = "open"
+        requests.append(request)
     # sorted() is stable, so the table's own order breaks ties
-    return sorted(out, key=lambda r: (REQ_STATUS.index(r["status"]), not r["priority"].lower().startswith("critical")))
+    return sorted(requests, key=lambda request: (REQUEST_STATUSES.index(request["status"]), not request["priority"].lower().startswith("critical")))
 
 
 def read_motion(folder: Path, *, lang: str | None = None) -> tuple[str, dict[str, str], str]:
     """The Motion line and the domain's Source Tier examples ("- A: …" lines)."""
-    p = folder / f"motion-{lang}.md" if lang else None
-    if not p or not p.exists():
-        p = folder / "motion.md"
-    if not p.exists():
+    path = folder / f"motion-{lang}.md" if lang else None
+    if not path or not path.exists():
+        path = folder / "motion.md"
+    if not path.exists():
         return "", {}, ""
-    text = p.read_text(encoding="utf-8")
-    m = re.search(r"^\*\*(.+?)\*\*\s*$", text, re.M)
+    text = path.read_text(encoding="utf-8")
+    motion_match = re.search(r"^\*\*(.+?)\*\*\s*$", text, re.M)
     tiers = dict(re.findall(r"^- ([ABCD]): (.+)$", text, re.M))
-    rl = re.search(r"Report language:\s*([^.\n(]+)", text)
-    return (m.group(1) if m else ""), tiers, (rl.group(1).strip() if rl else "")
+    language_match = re.search(r"Report language:\s*([^.\n(]+)", text)
+    return (motion_match.group(1) if motion_match else ""), tiers, (language_match.group(1).strip() if language_match else "")
 
 
 def crux_map(report: str) -> list[Crux]:
     """Per Dimension: settled count, Open Question statuses, Value Question count."""
-    sec = re.search(r"^## 2\..*?\n(.*?)(?=^## 3\.|\Z)", report, re.S | re.M)
-    out: list[Crux] = []
-    for m in re.finditer(r"^### (.+?)\n(.*?)(?=^### |\Z)", sec.group(1) if sec else "", re.S | re.M):
-        dim, body = m.group(1).strip(), m.group(2)
-        parts = {LABEL_WORDS[k]: v for k, v in re.findall(rf"^\*\*({LABEL_RE})\*\*(?: \([^)]*\))?:?(.*?)(?=^\*\*(?:{LABEL_RE})\*\*|\Z)", body, re.S | re.M)}
-        bullets: Callable[[str | None], list[str]] = lambda t: re.findall(r"^\s*[-*] (.+)$", t or "", re.M)  # noqa: E731
+    section_match = re.search(r"^## 2\..*?\n(.*?)(?=^## 3\.|\Z)", report, re.S | re.M)
+    cruxes: list[Crux] = []
+    for dimension_match in re.finditer(r"^### (.+?)\n(.*?)(?=^### |\Z)", section_match.group(1) if section_match else "", re.S | re.M):
+        dimension, body = dimension_match.group(1).strip(), dimension_match.group(2)
+        parts = {LABEL_WORDS[label]: content for label, content in re.findall(rf"^\*\*({LABEL_RE})\*\*(?: \([^)]*\))?:?(.*?)(?=^\*\*(?:{LABEL_RE})\*\*|\Z)", body, re.S | re.M)}
+        bullets: Callable[[str | None], list[str]] = lambda text: re.findall(r"^\s*[-*] (.+)$", text or "", re.M)  # noqa: E731
         statuses: list[str] = []
-        for b in bullets(parts.get("Open questions")):
-            s = re.search(STATUS_MARK, b)
-            if s:
-                statuses.append(STATUS_WORDS[s.group(1)])
+        for bullet in bullets(parts.get("Open questions")):
+            status_match = re.search(STATUS_MARK, bullet)
+            if status_match:
+                statuses.append(STATUS_WORDS[status_match.group(1)])
             else:
-                problems.append(f"STATUS {dim}: Open Question without '· Status: …' — {b[:80]}")
-        out.append({"dim": dim, "settled": len(bullets(parts.get("Settled"))),
+                problems.append(f"STATUS {dimension}: Open Question without '· Status: …' — {bullet[:80]}")
+        cruxes.append({"dim": dimension, "settled": len(bullets(parts.get("Settled"))),
                     "factual": statuses, "value": len(bullets(parts.get("Value questions")))})
-    return out
+    return cruxes
 
 
 # ---------- SVG helpers ----------
 
-def escape_html(s: object) -> str:
+def escape_html(value: object) -> str:
     """Returns the value as text that is safe inside HTML, quotes included."""
-    return html.escape(str(s), quote=True)
+    return html.escape(str(value), quote=True)
 
 
-def nice_ticks(lo: float, hi: float, *, n: int = 5) -> list[float]:
+def nice_ticks(low: float, high: float, *, tick_count: int = 5) -> list[float]:
     """Returns about `n` evenly spaced round axis tick values covering `lo` to `hi`."""
-    if hi <= lo:
-        hi = lo + 1
-    raw = (hi - lo) / n
-    mag = 10 ** math.floor(math.log10(raw))
-    step = next(k * mag for k in (1, 2, 2.5, 5, 10) if k * mag >= raw)
-    start = math.floor(lo / step) * step
+    if high <= low:
+        high = low + 1
+    raw_step = (high - low) / tick_count
+    magnitude = 10 ** math.floor(math.log10(raw_step))
+    step = next(multiplier * magnitude for multiplier in (1, 2, 2.5, 5, 10) if multiplier * magnitude >= raw_step)
+    start = math.floor(low / step) * step
     ticks: list[float] = []
-    t = start
-    while t <= hi + step * 1e-9:
-        ticks.append(round(t, 10))
-        t += step
-    if ticks[-1] < hi:
+    tick = start
+    while tick <= high + step * 1e-9:
+        ticks.append(round(tick, 10))
+        tick += step
+    if ticks[-1] < high:
         ticks.append(ticks[-1] + step)
     return ticks
 
 
-def localize_num(s: str) -> str:
+def localize_number(text: str) -> str:
     """Returns the formatted number with the report language's separators (Slovenian swaps comma and dot)."""
-    return s.replace(",", "\u2009").replace(".", ",").replace("\u2009", ".") if UI["lang"] == "sl" else s
+    return text.replace(",", "\u2009").replace(".", ",").replace("\u2009", ".") if UI["lang"] == "sl" else text
 
 
-def fmt(v: float | None) -> str:
+def format_number(value: float | None) -> str:
     """Returns the number as shortened text in the report language, or a dash for `None`."""
-    return localize_num(_fmt(v))
+    return localize_number(_shorten_number(value))
 
 
-def fmt_full(v: float | None) -> str:
+def format_full_number(value: float | None) -> str:
     """Returns the number in full as text in the report language, or a dash for `None`."""
-    return localize_num(_fmt_full(v))
+    return localize_number(_full_number(value))
 
 
-def _fmt(v: float | None) -> str:
-    if v is None:
+def _shorten_number(value: float | None) -> str:
+    if value is None:
         return "—"
-    if abs(v) >= 10000:
-        return f"{v / 1000:,.0f}K" if abs(v) < 1e6 else f"{v / 1e6:,.1f}M"
-    return f"{v:,.0f}" if float(v).is_integer() else f"{v:,.1f}"
+    if abs(value) >= 10000:
+        return f"{value / 1000:,.0f}K" if abs(value) < 1e6 else f"{value / 1e6:,.1f}M"
+    return f"{value:,.0f}" if float(value).is_integer() else f"{value:,.1f}"
 
 
-def _fmt_full(v: float | None) -> str:
-    return "—" if v is None else (f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}".rstrip("0").rstrip("."))
+def _full_number(value: float | None) -> str:
+    return "—" if value is None else (f"{value:,.0f}" if float(value).is_integer() else f"{value:,.2f}".rstrip("0").rstrip("."))
 
 
 def legend(items: Iterable[tuple[str, str]]) -> str:
     """Returns the HTML legend for the (name, colour) pairs."""
     return '<div class="legend">' + "".join(
-        f'<span><i style="background:{c}"></i>{escape_html(translate_ui(n))}</span>' for n, c in items) + "</div>"
+        f'<span><i style="background:{color}"></i>{escape_html(translate_ui(name))}</span>' for name, color in items) + "</div>"
 
 
 def stacked_rows(rows: Sequence[tuple[str, Mapping[str, int]]], keys: Iterable[str], colors: Mapping[str, str], total_label: str) -> str:
     """Horizontal 100% stacked bars. rows: [(label, {key: count})]."""
-    W, lw, bh, gap = 380, 44, 22, 14
-    H = len(rows) * (bh + gap)
-    out = [f'<svg viewBox="0 0 {W} {H}" role="img" class="chart">']
-    for i, (label, counts) in enumerate(rows):
-        y = i * (bh + gap) + 4
+    width, label_width, bar_height, gap = 380, 44, 22, 14
+    height = len(rows) * (bar_height + gap)
+    svg_parts = [f'<svg viewBox="0 0 {width} {height}" role="img" class="chart">']
+    for row_index, (label, counts) in enumerate(rows):
+        bar_top = row_index * (bar_height + gap) + 4
         total = sum(counts.values()) or 1
-        out.append(f'<text x="0" y="{y + bh / 2 + 4}" class="lab">{escape_html(label)}</text>')
-        x = float(lw)
-        avail = W - lw - 40
-        segs = [(k, counts.get(k, 0)) for k in keys if counts.get(k, 0)]
-        for j, (k, c) in enumerate(segs):
-            w = avail * c / total
-            gapw = 2 if j < len(segs) - 1 else 0
-            tip = f"{label} · {translate_ui(k)}: {c} {translate_ui('of')} {total} {total_label} ({100 * c / total:.0f}{' %' if UI['lang'] == 'sl' else '%'})"
-            out.append(f'<rect x="{x:.1f}" y="{y}" width="{max(w - gapw, 1):.1f}" height="{bh}" rx="{3 if j in (0, len(segs) - 1) else 0}" '
-                       f'fill="{colors[k]}" data-tip="{escape_html(tip)}" tabindex="0"/>')
-            x += w
-        out.append(f'<text x="{W - 34}" y="{y + bh / 2 + 4}" class="lab num">{sum(counts.values())}</text>')
-    out.append("</svg>")
-    return "".join(out)
+        svg_parts.append(f'<text x="0" y="{bar_top + bar_height / 2 + 4}" class="lab">{escape_html(label)}</text>')
+        bar_left = float(label_width)
+        available_width = width - label_width - 40
+        segments = [(key, counts.get(key, 0)) for key in keys if counts.get(key, 0)]
+        for segment_index, (key, count) in enumerate(segments):
+            segment_width = available_width * count / total
+            gap_width = 2 if segment_index < len(segments) - 1 else 0
+            tooltip = f"{label} · {translate_ui(key)}: {count} {translate_ui('of')} {total} {total_label} ({100 * count / total:.0f}{' %' if UI['lang'] == 'sl' else '%'})"
+            svg_parts.append(f'<rect x="{bar_left:.1f}" y="{bar_top}" width="{max(segment_width - gap_width, 1):.1f}" height="{bar_height}" rx="{3 if segment_index in (0, len(segments) - 1) else 0}" '
+                       f'fill="{colors[key]}" data-tip="{escape_html(tooltip)}" tabindex="0"/>')
+            bar_left += segment_width
+        svg_parts.append(f'<text x="{width - 34}" y="{bar_top + bar_height / 2 + 4}" class="lab num">{sum(counts.values())}</text>')
+    svg_parts.append("</svg>")
+    return "".join(svg_parts)
 
 
 def table(headers: Iterable[str], rows: Iterable[Iterable[object]]) -> str:
     """Returns an HTML details block holding the headers and rows as a table."""
-    h = "".join(f"<th>{escape_html(translate_ui(x))}</th>" for x in headers)
-    b = "".join("<tr>" + "".join(f"<td>{escape_html(c)}</td>" for c in r) + "</tr>" for r in rows)
-    return f'<details class="tv"><summary>{translate_ui('table_view')}</summary><table><thead><tr>{h}</tr></thead><tbody>{b}</tbody></table></details>'
+    header_cells = "".join(f"<th>{escape_html(translate_ui(header))}</th>" for header in headers)
+    body_rows = "".join("<tr>" + "".join(f"<td>{escape_html(cell)}</td>" for cell in row) + "</tr>" for row in rows)
+    return f'<details class="tv"><summary>{translate_ui('table_view')}</summary><table><thead><tr>{header_cells}</tr></thead><tbody>{body_rows}</tbody></table></details>'
 
 
 # ---------- record charts ----------
@@ -534,96 +534,96 @@ def info(key: str, title: str, inner: str) -> str:
 
 def info_tier(domain_tiers: Mapping[str, str]) -> str:
     """Returns the HTML info panel that explains the source tiers, with the examples for each domain's tier."""
-    dl = "".join(f'<dt>{escape_html(translate_ui("tier_names")[t])}</dt><dd>{escape_html(translate_ui("tier_defs")[t])}'
-                 + (f' {escape_html(translate_ui("tier_examples"))} {escape_html(domain_tiers[t])}' if t in domain_tiers else "") + "</dd>" for t in TIERS)
-    dl += f'<dt>{escape_html(translate_ui("not audited"))}</dt><dd>{escape_html(translate_ui("tier_none"))}</dd>'
-    return info("tier", translate_ui("info_tier_title"), f'<p>{escape_html(translate_ui("info_tier_intro"))}</p><dl>{dl}</dl><p>{escape_html(translate_ui("info_tier_outro"))}</p>')
+    definitions = "".join(f'<dt>{escape_html(translate_ui("tier_names")[tier])}</dt><dd>{escape_html(translate_ui("tier_defs")[tier])}'
+                 + (f' {escape_html(translate_ui("tier_examples"))} {escape_html(domain_tiers[tier])}' if tier in domain_tiers else "") + "</dd>" for tier in TIERS)
+    definitions += f'<dt>{escape_html(translate_ui("not audited"))}</dt><dd>{escape_html(translate_ui("tier_none"))}</dd>'
+    return info("tier", translate_ui("info_tier_title"), f'<p>{escape_html(translate_ui("info_tier_intro"))}</p><dl>{definitions}</dl><p>{escape_html(translate_ui("info_tier_outro"))}</p>')
 
 
 def info_audit() -> str:
     """Returns the HTML info panel that explains the audit values."""
-    dl = "".join(f'<dt>{escape_html(translate_ui(k))}</dt><dd>{escape_html(translate_ui("audit_defs")[k])}</dd>' for k in AUDIT)
-    return info("audit", translate_ui("audit_title"), f'<p>{escape_html(translate_ui("info_audit_intro"))}</p><dl>{dl}</dl><p>{escape_html(translate_ui("info_audit_outro"))}</p>')
+    definitions = "".join(f'<dt>{escape_html(translate_ui(audit))}</dt><dd>{escape_html(translate_ui("audit_defs")[audit])}</dd>' for audit in AUDIT)
+    return info("audit", translate_ui("audit_title"), f'<p>{escape_html(translate_ui("info_audit_intro"))}</p><dl>{definitions}</dl><p>{escape_html(translate_ui("info_audit_outro"))}</p>')
 
 
 def info_claims() -> str:
     """Returns the HTML info panel that explains the claim types."""
-    dl = "".join(f"<dt>{escape_html(k)}</dt><dd>{escape_html(v)}</dd>" for k, v in translate_ui("claim_defs"))
-    return info("claims", translate_ui("info_claims_title"), f'<p>{escape_html(translate_ui("info_claims_intro"))}</p><dl>{dl}</dl>')
+    definitions = "".join(f"<dt>{escape_html(term)}</dt><dd>{escape_html(definition)}</dd>" for term, definition in translate_ui("claim_defs"))
+    return info("claims", translate_ui("info_claims_title"), f'<p>{escape_html(translate_ui("info_claims_intro"))}</p><dl>{definitions}</dl>')
 
 
-def record_charts(ev: Mapping[str, Evidence], claims: Mapping[str, Claim], concessions: Mapping[str, int], cruxes: Sequence[Crux],
-                  domain_tiers: Mapping[str, str], *, reqs: Sequence[Request] | None = None) -> str:
-    """The glance tab's charts; reqs is the list of unmet Evidence Requests, or None when there is no state file."""
-    tier_col = {"A": "var(--seq-a)", "B": "var(--seq-b)", "C": "var(--seq-c)", "D": "var(--seq-d)", "not audited": "var(--none)"}
-    audit_col = {"passed": "var(--good)", "partial": "var(--warning)", "failed": "var(--critical)", "not audited": "var(--none)"}
-    side_name = {s: translate_ui(s) for s in SIDES}
-    tiers: dict[str, dict[str, int]] = {s: {} for s in SIDES}
-    audits: dict[str, dict[str, int]] = {s: {} for s in SIDES}
-    for e in ev.values():
-        if e["side"] not in SIDES:
+def record_charts(evidence_by_id: Mapping[str, Evidence], claims: Mapping[str, Claim], concessions: Mapping[str, int], cruxes: Sequence[Crux],
+                  domain_tiers: Mapping[str, str], *, evidence_requests: Sequence[Request] | None = None) -> str:
+    """The glance tab's charts; evidence_requests is the list of unmet Evidence Requests, or None when there is no state file."""
+    tier_colors = {"A": "var(--seq-a)", "B": "var(--seq-b)", "C": "var(--seq-c)", "D": "var(--seq-d)", "not audited": "var(--none)"}
+    audit_colors = {"passed": "var(--good)", "partial": "var(--warning)", "failed": "var(--critical)", "not audited": "var(--none)"}
+    side_names = {side: translate_ui(side) for side in SIDES}
+    tiers: dict[str, dict[str, int]] = {side: {} for side in SIDES}
+    audits: dict[str, dict[str, int]] = {side: {} for side in SIDES}
+    for evidence in evidence_by_id.values():
+        if evidence["side"] not in SIDES:
             continue
-        t = e["tier"] or "not audited"
-        tiers[e["side"]][t] = tiers[e["side"]].get(t, 0) + 1
-        audits[e["side"]][e["audit"]] = audits[e["side"]].get(e["audit"], 0) + 1
-    tkeys = list(TIERS) + ["not audited"]
-    out = [f'<section class="glance" id="record"><h2>{escape_html(translate_ui("nav_record"))}</h2>',
+        tier = evidence["tier"] or "not audited"
+        tiers[evidence["side"]][tier] = tiers[evidence["side"]].get(tier, 0) + 1
+        audits[evidence["side"]][evidence["audit"]] = audits[evidence["side"]].get(evidence["audit"], 0) + 1
+    tier_keys = list(TIERS) + ["not audited"]
+    html_parts = [f'<section class="glance" id="record"><h2>{escape_html(translate_ui("nav_record"))}</h2>',
            f'<p class="lede">{escape_html(translate_ui("record_lede"))}</p>',
            f'<div class="grid2"><figure><figcaption><b>{escape_html(translate_ui("tier_title"))}{info_tier(domain_tiers)}</b><span>{escape_html(translate_ui("tier_sub"))}</span></figcaption>',
-           stacked_rows([(side_name[s], tiers[s]) for s in SIDES], tkeys, tier_col, translate_ui("items")),
-           legend([(k, tier_col[k]) for k in tkeys]),
-           table(["Side"] + tkeys, [[side_name[s]] + [tiers[s].get(k, 0) for k in tkeys] for s in SIDES]),
+           stacked_rows([(side_names[side], tiers[side]) for side in SIDES], tier_keys, tier_colors, translate_ui("items")),
+           legend([(tier_key, tier_colors[tier_key]) for tier_key in tier_keys]),
+           table(["Side"] + tier_keys, [[side_names[side]] + [tiers[side].get(tier_key, 0) for tier_key in tier_keys] for side in SIDES]),
            f'</figure><figure><figcaption><b>{escape_html(translate_ui("audit_title"))}{info_audit()}</b><span>{escape_html(translate_ui("audit_sub"))}</span></figcaption>',
-           stacked_rows([(side_name[s], audits[s]) for s in SIDES], AUDIT, audit_col, translate_ui("items")),
-           legend([(k, audit_col[k]) for k in AUDIT]),
-           table(["Side"] + list(AUDIT), [[side_name[s]] + [audits[s].get(k, 0) for k in AUDIT] for s in SIDES]),
+           stacked_rows([(side_names[side], audits[side]) for side in SIDES], AUDIT, audit_colors, translate_ui("items")),
+           legend([(audit, audit_colors[audit]) for audit in AUDIT]),
+           table(["Side"] + list(AUDIT), [[side_names[side]] + [audits[side].get(audit, 0) for audit in AUDIT] for side in SIDES]),
            "</figure></div>"]
     # claims / concessions / pending tiles
-    types = ("Factual", "Inference", "Predictive", "Value")
-    rows = []
-    for s in SIDES:
-        cs = [c for c in claims.values() if c["side"] == s]
-        rows.append((side_name[s], len(cs), {t: sum(c["type"] == t for c in cs) for t in types},
-                     concessions[s], sum(c["pending"] for c in cs)))
-    out.append('<div class="tiles">')
-    for i, (name, n, by_type, conc, pend) in enumerate(rows):
-        bt = " · ".join(f"{v} {translate_ui(k)}" for k, v in by_type.items())
-        out.append(f'<div class="tile"><span class="tl">{name}{info_claims() if i == 0 else ""}</span><span class="tv2">{n}<small> {translate_ui("claims_word")}</small></span>'
-                   f'<span class="ts">{bt}</span><span class="ts">{conc} {translate_ui("concessions")} · {pend} {translate_ui("pending")}</span></div>')
-    out.append("</div>")
+    claim_types = ("Factual", "Inference", "Predictive", "Value")
+    side_summaries = []
+    for side in SIDES:
+        side_claims = [claim for claim in claims.values() if claim["side"] == side]
+        side_summaries.append((side_names[side], len(side_claims), {claim_type: sum(claim["type"] == claim_type for claim in side_claims) for claim_type in claim_types},
+                     concessions[side], sum(claim["pending"] for claim in side_claims)))
+    html_parts.append('<div class="tiles">')
+    for i, (name, claim_count, by_type, concession_count, pending_count) in enumerate(side_summaries):
+        type_summary = " · ".join(f"{count} {translate_ui(claim_type)}" for claim_type, count in by_type.items())
+        html_parts.append(f'<div class="tile"><span class="tl">{name}{info_claims() if i == 0 else ""}</span><span class="tv2">{claim_count}<small> {translate_ui("claims_word")}</small></span>'
+                   f'<span class="ts">{type_summary}</span><span class="ts">{concession_count} {translate_ui("concessions")} · {pending_count} {translate_ui("pending")}</span></div>')
+    html_parts.append("</div>")
     # crux map
     if cruxes:
-        st_col = {"settled": "var(--st-settled)", "leaning Pro": "var(--pro)", "leaning Con": "var(--con)", "unsettled": "var(--st-open)"}
-        out.append(f'<figure class="wide"><figcaption><b>{escape_html(translate_ui("crux_title"))}</b><span>{escape_html(translate_ui("crux_sub"))}</span></figcaption>'
-                   '<table class="cruxmap"><thead><tr>' + "".join(f"<th>{escape_html(c)}</th>" for c in translate_ui("crux_cols")) + '</tr></thead><tbody>')
-        for c in cruxes:
-            chips = "".join(f'<i class="chip" style="--c:{st_col[s]}" data-tip="{escape_html(translate_ui(s))}" tabindex="0"></i>' for s in c["factual"]) or f'<span class="muted">{translate_ui("none")}</span>'
-            anchor = "dim-" + re.sub(r"[^a-z0-9]+", "-", c["dim"].lower()).strip("-")
-            vchips = f'<i class="vchip" data-tip="{escape_html(translate_ui("value question"))}" tabindex="0"></i>' * c["value"] or f'<span class="muted">{translate_ui("none")}</span>'
-            out.append(f'<tr><td><a href="#{anchor}">{escape_html(c["dim"])}</a></td><td class="num">{c["settled"]}</td><td>{chips}</td>'
+        status_colors = {"settled": "var(--st-settled)", "leaning Pro": "var(--pro)", "leaning Con": "var(--con)", "unsettled": "var(--st-open)"}
+        html_parts.append(f'<figure class="wide"><figcaption><b>{escape_html(translate_ui("crux_title"))}</b><span>{escape_html(translate_ui("crux_sub"))}</span></figcaption>'
+                   '<table class="cruxmap"><thead><tr>' + "".join(f"<th>{escape_html(column)}</th>" for column in translate_ui("crux_cols")) + '</tr></thead><tbody>')
+        for crux in cruxes:
+            chips = "".join(f'<i class="chip" style="--c:{status_colors[status]}" data-tip="{escape_html(translate_ui(status))}" tabindex="0"></i>' for status in crux["factual"]) or f'<span class="muted">{translate_ui("none")}</span>'
+            anchor = "dim-" + re.sub(r"[^a-z0-9]+", "-", crux["dim"].lower()).strip("-")
+            vchips = f'<i class="vchip" data-tip="{escape_html(translate_ui("value question"))}" tabindex="0"></i>' * crux["value"] or f'<span class="muted">{translate_ui("none")}</span>'
+            html_parts.append(f'<tr><td><a href="#{anchor}">{escape_html(crux["dim"])}</a></td><td class="num">{crux["settled"]}</td><td>{chips}</td>'
                        f'<td>{vchips}</td></tr>')
-        out.append("</tbody></table>" + legend([(k, st_col[k]) for k in STATUS] + [("value question", "var(--value)")]) + "</figure>")
-    if reqs is not None:
-        out.append(requests_html(reqs))
-    out.append("</section>")
-    return "".join(out)
+        html_parts.append("</tbody></table>" + legend([(status, status_colors[status]) for status in STATUS] + [("value question", "var(--value)")]) + "</figure>")
+    if evidence_requests is not None:
+        html_parts.append(requests_html(evidence_requests))
+    html_parts.append("</section>")
+    return "".join(html_parts)
 
 
-def requests_html(reqs: Sequence[Request]) -> str:
+def requests_html(evidence_requests: Sequence[Request]) -> str:
     """One card per unmet Evidence Request; the text is shown as the state file has it."""
     head = (f'<figure class="wide" id="requests"><figcaption><b>{escape_html(translate_ui("req_title"))}</b>'
             f'<span>{escape_html(translate_ui("req_sub"))}</span></figcaption>')
-    if not reqs:
+    if not evidence_requests:
         return head + f'<p class="muted">{escape_html(translate_ui("req_none"))}</p></figure>'
-    st_col = {"open": "var(--critical)", "unavailable": "var(--muted)", "partial": "var(--warning)"}
+    status_colors = {"open": "var(--critical)", "unavailable": "var(--muted)", "partial": "var(--warning)"}
     cards = []
-    for r in reqs:
-        base = next((k for k in translate_ui("req_priority") if r["priority"].lower().startswith(k)), "")
-        prio = (translate_ui("req_priority")[base] + r["priority"][len(base):]) if base else r["priority"]
-        fields = "".join(f'<dt>{escape_html(translate_ui("req_fields")[k])}</dt><dd>{escape_html(r[k])}</dd>' for k in translate_ui("req_fields") if r[k])
-        cards.append(f'<div class="req" style="--c:{st_col[r["status"]]}"><div class="rh"><b>{escape_html(" + ".join(r["ids"]))}</b>'
-                     f'<span class="rs">{escape_html(translate_ui("req_status")[r["status"]])}</span>'
-                     + (f'<span class="rp">{escape_html(prio)}</span>' if prio else "") + f'</div><dl>{fields}</dl></div>')
+    for request in evidence_requests:
+        base = next((field for field in translate_ui("req_priority") if request["priority"].lower().startswith(field)), "")
+        priority = (translate_ui("req_priority")[base] + request["priority"][len(base):]) if base else request["priority"]
+        fields = "".join(f'<dt>{escape_html(translate_ui("req_fields")[field])}</dt><dd>{escape_html(request[field])}</dd>' for field in translate_ui("req_fields") if request[field])
+        cards.append(f'<div class="req" style="--c:{status_colors[request["status"]]}"><div class="rh"><b>{escape_html(" + ".join(request["ids"]))}</b>'
+                     f'<span class="rs">{escape_html(translate_ui("req_status")[request["status"]])}</span>'
+                     + (f'<span class="rp">{escape_html(priority)}</span>' if priority else "") + f'</div><dl>{fields}</dl></div>')
     return head + "".join(cards) + "</figure>"
 
 
@@ -632,248 +632,248 @@ def requests_html(reqs: Sequence[Request]) -> str:
 SERIES = [f"var(--s{i})" for i in range(1, 9)]
 
 
-def ev_ids(x: str | list[str] | None) -> list[str]:
+def as_evidence_ids(value: str | list[str] | None) -> list[str]:
     """Returns the Evidence IDs as a list: a list as given, a single ID wrapped, or an empty list for none."""
-    return x if isinstance(x, list) else ([x] if x else [])
+    return value if isinstance(value, list) else ([value] if value else [])
 
 
-def fig_ids(f: Figure) -> set[str]:
+def figure_evidence_ids(figure: Figure) -> set[str]:
     """Every Evidence ID a figure cites: its series, plus caption_evidence (sources of numbers in the caption)."""
-    ids = {i for s in f.get("series", []) for e in (s.get("evidence", []) if f.get("type") == "bar" else [s.get("evidence")]) for i in ev_ids(e)}
-    return ids | set(ev_ids(f.get("caption_evidence")))
+    evidence_ids = {evidence_id for series in figure.get("series", []) for evidence_entry in (series.get("evidence", []) if figure.get("type") == "bar" else [series.get("evidence")]) for evidence_id in as_evidence_ids(evidence_entry)}
+    return evidence_ids | set(as_evidence_ids(figure.get("caption_evidence")))
 
 
-def check_figure(f: Figure, ev: Mapping[str, Evidence]) -> bool:
+def check_figure(figure: Figure, evidence_by_id: Mapping[str, Evidence]) -> bool:
     """Returns whether a figure is valid, recording a problem for each fault found: missing fields, a wrong type, or series and Evidence entries that do not match."""
-    fid = f.get("id", "?")
-    ok = True
-    for k in ("id", "title", "type", "series"):
-        if k not in f:
-            problems.append(f"FIGURE {fid}: missing '{k}'")
-            ok = False
-    if not ok:
+    figure_id = figure.get("id", "?")
+    is_valid = True
+    for field in ("id", "title", "type", "series"):
+        if field not in figure:
+            problems.append(f"FIGURE {figure_id}: missing '{field}'")
+            is_valid = False
+    if not is_valid:
         return False
-    if f["type"] not in ("bar", "line"):
-        problems.append(f"FIGURE {fid}: type must be bar or line")
+    if figure["type"] not in ("bar", "line"):
+        problems.append(f"FIGURE {figure_id}: type must be bar or line")
         return False
-    for s in f["series"]:
-        if f["type"] == "bar":
-            if len(s.get("values", [])) != len(f.get("categories", [])):
-                problems.append(f"FIGURE {fid}: series '{s.get('name')}' has {len(s.get('values', []))} values for {len(f.get('categories', []))} categories")
-                ok = False
-            evl = s.get("evidence", [])
-            if len(evl) != len(s.get("values", [])):
-                problems.append(f"FIGURE {fid}: series '{s.get('name')}' needs one evidence entry per value")
-                ok = False
-            ids = [i for e in evl for i in ev_ids(e)]
-            for v, e in zip(s.get("values", []), evl, strict=False):
-                if v is not None and not ev_ids(e):
-                    problems.append(f"FIGURE {fid}: a value in '{s.get('name')}' cites no Evidence")
+    for series in figure["series"]:
+        if figure["type"] == "bar":
+            if len(series.get("values", [])) != len(figure.get("categories", [])):
+                problems.append(f"FIGURE {figure_id}: series '{series.get('name')}' has {len(series.get('values', []))} values for {len(figure.get('categories', []))} categories")
+                is_valid = False
+            evidence_entries = series.get("evidence", [])
+            if len(evidence_entries) != len(series.get("values", [])):
+                problems.append(f"FIGURE {figure_id}: series '{series.get('name')}' needs one evidence entry per value")
+                is_valid = False
+            cited_ids = [evidence_id for entry in evidence_entries for evidence_id in as_evidence_ids(entry)]
+            for value, entry in zip(series.get("values", []), evidence_entries, strict=False):
+                if value is not None and not as_evidence_ids(entry):
+                    problems.append(f"FIGURE {figure_id}: a value in '{series.get('name')}' cites no Evidence")
         else:
-            if not s.get("points"):
-                problems.append(f"FIGURE {fid}: line series '{s.get('name')}' has no points")
-                ok = False
-            ids = ev_ids(s.get("evidence"))
-            if not ids:
-                problems.append(f"FIGURE {fid}: series '{s.get('name')}' cites no Evidence")
-        for i in ids:
-            if i not in ev:
-                problems.append(f"FIGURE {fid}: {i} does not exist")
-            elif ev[i]["audit"] in ("failed", "not audited"):
-                problems.append(f"FIGURE {fid}: {i} {'failed the Audit' if ev[i]['audit'] == 'failed' else 'was never audited'}")
-    for i in ev_ids(f.get("caption_evidence")):
-        if i not in ev:
-            problems.append(f"FIGURE {fid}: caption_evidence {i} does not exist")
-            ok = False
-    if ok:
-        check_values(f, ev)
-        check_caption(f, ev)
-    return ok
+            if not series.get("points"):
+                problems.append(f"FIGURE {figure_id}: line series '{series.get('name')}' has no points")
+                is_valid = False
+            cited_ids = as_evidence_ids(series.get("evidence"))
+            if not cited_ids:
+                problems.append(f"FIGURE {figure_id}: series '{series.get('name')}' cites no Evidence")
+        for evidence_id in cited_ids:
+            if evidence_id not in evidence_by_id:
+                problems.append(f"FIGURE {figure_id}: {evidence_id} does not exist")
+            elif evidence_by_id[evidence_id]["audit"] in ("failed", "not audited"):
+                problems.append(f"FIGURE {figure_id}: {evidence_id} {'failed the Audit' if evidence_by_id[evidence_id]['audit'] == 'failed' else 'was never audited'}")
+    for evidence_id in as_evidence_ids(figure.get("caption_evidence")):
+        if evidence_id not in evidence_by_id:
+            problems.append(f"FIGURE {figure_id}: caption_evidence {evidence_id} does not exist")
+            is_valid = False
+    if is_valid:
+        check_values(figure, evidence_by_id)
+        check_caption(figure, evidence_by_id)
+    return is_valid
 
 
 COMPUTED = re.compile(r"comput|calculat|izračun|derived|[=×÷]|\d\s*[-+*/]\s*\(?\d", re.I)  # a note that shows arithmetic
 
 
-def check_values(f: Figure, ev: Mapping[str, Evidence]) -> None:
+def check_values(figure: Figure, evidence_by_id: Mapping[str, Evidence]) -> None:
     """The NUMBER check of a figure: each bar value, and each line point's y value, must be in the Evidence it
     cites (Quote, Translation or Context), rounded to the value's precision and allowing for the unit. A value
     that is the result of a calc the note names passes; otherwise, when the note shows a computation, it is
     reported as computed rather than as wrong. A zero is not checked."""
-    unit = f.get("unit", "")
-    note = f.get("note", "")
+    unit = figure.get("unit", "")
+    note = figure.get("note", "")
     calcs: list[Any] = []
-    for i in dict.fromkeys(re.findall(EID, note)):
-        if i not in ev or ev[i]["kind"] != "calc":
+    for evidence_id in dict.fromkeys(re.findall(EVIDENCE_ID_PATTERN, note)):
+        if evidence_id not in evidence_by_id or evidence_by_id[evidence_id]["kind"] != "calc":
             continue
-        if ev[i]["audit"] in ("failed", "not audited"):
-            problems.append(f"FIGURE {f['id']}: {i} in its note {'failed the Audit' if ev[i]['audit'] == 'failed' else 'was never audited'}")
+        if evidence_by_id[evidence_id]["audit"] in ("failed", "not audited"):
+            problems.append(f"FIGURE {figure['id']}: {evidence_id} in its note {'failed the Audit' if evidence_by_id[evidence_id]['audit'] == 'failed' else 'was never audited'}")
         else:
-            calcs += ev[i]["calc_result"]
-    for s in f["series"]:
-        if f["type"] == "bar":
-            pairs = [(v, ev_ids(e)) for v, e in zip(s.get("values", []), s.get("evidence", []), strict=False)]
+            calcs += evidence_by_id[evidence_id]["calc_result"]
+    for series in figure["series"]:
+        if figure["type"] == "bar":
+            pairs = [(value, as_evidence_ids(entry)) for value, entry in zip(series.get("values", []), series.get("evidence", []), strict=False)]
         else:
-            pairs = [(p[1], ev_ids(s.get("evidence"))) for p in s.get("points", []) if len(p) > 1]
-        for v, ids in pairs:
-            known = [i for i in ids if i in ev]
-            if not known or isinstance(v, bool) or not isinstance(v, (int, float)) or v == 0:
+            pairs = [(point[1], as_evidence_ids(series.get("evidence"))) for point in series.get("points", []) if len(point) > 1]
+        for value, cited_ids in pairs:
+            known = [evidence_id for evidence_id in cited_ids if evidence_id in evidence_by_id]
+            if not known or isinstance(value, bool) or not isinstance(value, (int, float)) or value == 0:
                 continue
-            if numcheck.value_matches(v, unit, [n for i in known for n in ev[i]["numbers"]] + calcs):
+            if numcheck.value_matches(value, unit, [number for evidence_id in known for number in evidence_by_id[evidence_id]["numbers"]] + calcs):
                 continue
             if COMPUTED.search(note):
-                problems.append(f"FIGURE {f['id']}: {v} is computed (see its note), in none of {', '.join(known)}; "
+                problems.append(f"FIGURE {figure['id']}: {value} is computed (see its note), in none of {', '.join(known)}; "
                                 "name in note a calc that states it, or list this line in your reply")
             else:
-                problems.append(f"FIGURE {f['id']}: {v} is in none of {', '.join(known)}")
+                problems.append(f"FIGURE {figure['id']}: {value} is in none of {', '.join(known)}")
 
 
-NUM = r"(?<![\w.,])(\d{1,3}(?:[.,\u202f ]\d{3}(?!\d))+|\d+)(?:[.,](\d+))?(?:\s?(%))?"
+NUMBER_PATTERN = r"(?<![\w.,])(\d{1,3}(?:[.,\u202f ]\d{3}(?!\d))+|\d+)(?:[.,](\d+))?(?:\s?(%))?"
 
 
-def num_values(text: str | None) -> set[tuple[float, bool]]:
+def number_values(text: str | None) -> set[tuple[float, bool]]:
     """Numbers in a text, read both as 1,234.5 and as 1.234,5; each with whether it was a percentage."""
-    out: set[tuple[float, bool]] = set()
-    for m in re.finditer(NUM, text or ""):
-        whole, frac, pct = m.group(1), m.group(2), bool(m.group(3))
+    numbers: set[tuple[float, bool]] = set()
+    for match in re.finditer(NUMBER_PATTERN, text or ""):
+        whole, frac, is_percent = match.group(1), match.group(2), bool(match.group(3))
         digits = re.sub(r"[.,\u202f ]", "", whole)
-        cands = {float(digits + ("." + frac if frac else ""))}
+        candidates = {float(digits + ("." + frac if frac else ""))}
         if re.fullmatch(r"\d{1,3}[.,]\d{3}", whole) and not frac:  # "1,195" may also be a decimal
-            cands.add(float(whole.replace(",", ".")))
-        out |= {(round(c, 2), pct) for c in cands}
-    return out
+            candidates.add(float(whole.replace(",", ".")))
+        numbers |= {(round(candidate, 2), is_percent) for candidate in candidates}
+    return numbers
 
 
-def check_caption(f: Figure, ev: Mapping[str, Evidence]) -> None:
+def check_caption(figure: Figure, evidence_by_id: Mapping[str, Evidence]) -> None:
     """Flag rates and amounts in a caption that are not in the figure's data, its note (where computations
     are shown), or the quotes of its Evidence and caption_evidence."""
     data: set[float] = set()
-    for s in f["series"]:
-        vals = s.get("values", []) if f["type"] == "bar" else [c for p in s.get("points", []) for c in p]
-        data |= {round(float(v), 2) for v in vals if v is not None}
-    ids = fig_ids(f)
-    quoted = {v for i in ids if i in ev for v, _ in num_values(ev[i]["quote"] + " " + ev[i]["translation"])}
-    known = data | quoted | {v for v, _ in num_values(f.get("note", ""))}
-    known |= {round(v * k, 2) for v in known for k in (100, 1000, 1e6, 0.001)}
+    for series in figure["series"]:
+        values = series.get("values", []) if figure["type"] == "bar" else [coordinate for point in series.get("points", []) for coordinate in point]
+        data |= {round(float(number), 2) for number in values if number is not None}
+    cited_ids = figure_evidence_ids(figure)
+    quoted = {number for evidence_id in cited_ids if evidence_id in evidence_by_id for number, _ in number_values(evidence_by_id[evidence_id]["quote"] + " " + evidence_by_id[evidence_id]["translation"])}
+    known = data | quoted | {number for number, _ in number_values(figure.get("note", ""))}
+    known |= {round(number * scale, 2) for number in known for scale in (100, 1000, 1e6, 0.001)}
     seen: dict[float, bool] = {}
-    for v, pct in num_values(f.get("caption", "")):
-        seen[v] = pct or seen.get(v, False)
-    for v, pct in sorted(seen.items()):
-        if (pct or v >= 100) and not (1900 <= v <= 2100 and v.is_integer()) and v not in known:
-            problems.append(f"CAPTION {f['id']}: {fmt_full(v)}{'%' if pct else ''} is in the caption but not in the figure's data, its note "
+    for number, is_percent in number_values(figure.get("caption", "")):
+        seen[number] = is_percent or seen.get(number, False)
+    for number, is_percent in sorted(seen.items()):
+        if (is_percent or number >= 100) and not (1900 <= number <= 2100 and number.is_integer()) and number not in known:
+            problems.append(f"CAPTION {figure['id']}: {format_full_number(number)}{'%' if is_percent else ''} is in the caption but not in the figure's data, its note "
                             "or its Evidence quotes; check it against the chart, and cite its source in caption_evidence or show the computation in note")
 
 
 
-def bar_chart(f: Figure) -> str:
+def bar_chart(figure: Figure) -> str:
     """Returns the SVG of a bar chart figure."""
-    cats, series = f["categories"], f["series"]
-    vals = [v for s in series for v in s["values"] if v is not None]
-    hi = max(vals + [0])
-    lo = min(vals + [0])
-    ticks = nice_ticks(lo, hi)
-    lo, hi = ticks[0], ticks[-1]
-    ns = len(series)
-    bh, bgap, ggap = 18, 2, 18
-    lw = min(220, 8 + 7 * max(len(c) for c in cats))
-    W, top = 680, 6
-    plot = W - lw - 70
-    gh = ns * bh + (ns - 1) * bgap
-    H = top + len(cats) * (gh + ggap) + 24
-    X = lambda v: lw + plot * (v - lo) / (hi - lo)  # noqa: E731
-    out = [f'<svg viewBox="0 0 {W} {H}" role="img" class="chart" aria-label="{escape_html(f["title"])}">']
-    for t in ticks:
-        out.append(f'<line x1="{X(t):.1f}" x2="{X(t):.1f}" y1="{top}" y2="{H - 22}" class="grid"/>'
-                   f'<text x="{X(t):.1f}" y="{H - 6}" class="tick" text-anchor="middle">{fmt(t)}</text>')
-    for ci, cat in enumerate(cats):
-        y0 = top + ci * (gh + ggap)
-        out.append(f'<text x="{lw - 8}" y="{y0 + gh / 2 + 4}" class="lab" text-anchor="end">{escape_html(cat)}</text>')
-        for si, s in enumerate(series):
-            v = s["values"][ci]
-            y = y0 + si * (bh + bgap)
-            if v is None:
-                out.append(f'<text x="{X(0) + 4:.1f}" y="{y + bh / 2 + 4}" class="tick">{translate_ui("no_figure")}</text>')
+    categories, series = figure["categories"], figure["series"]
+    values = [value for series_item in series for value in series_item["values"] if value is not None]
+    high = max(values + [0])
+    low = min(values + [0])
+    ticks = nice_ticks(low, high)
+    low, high = ticks[0], ticks[-1]
+    series_count = len(series)
+    bar_height, bar_gap, group_gap = 18, 2, 18
+    label_width = min(220, 8 + 7 * max(len(category) for category in categories))
+    width, top = 680, 6
+    plot_width = width - label_width - 70
+    group_height = series_count * bar_height + (series_count - 1) * bar_gap
+    height = top + len(categories) * (group_height + group_gap) + 24
+    scale_x = lambda value: label_width + plot_width * (value - low) / (high - low)  # noqa: E731
+    svg_parts = [f'<svg viewBox="0 0 {width} {height}" role="img" class="chart" aria-label="{escape_html(figure["title"])}">']
+    for tick in ticks:
+        svg_parts.append(f'<line x1="{scale_x(tick):.1f}" x2="{scale_x(tick):.1f}" y1="{top}" y2="{height - 22}" class="grid"/>'
+                   f'<text x="{scale_x(tick):.1f}" y="{height - 6}" class="tick" text-anchor="middle">{format_number(tick)}</text>')
+    for category_index, category in enumerate(categories):
+        group_top = top + category_index * (group_height + group_gap)
+        svg_parts.append(f'<text x="{label_width - 8}" y="{group_top + group_height / 2 + 4}" class="lab" text-anchor="end">{escape_html(category)}</text>')
+        for series_index, series_item in enumerate(series):
+            value = series_item["values"][category_index]
+            bar_top = group_top + series_index * (bar_height + bar_gap)
+            if value is None:
+                svg_parts.append(f'<text x="{scale_x(0) + 4:.1f}" y="{bar_top + bar_height / 2 + 4}" class="tick">{translate_ui("no_figure")}</text>')
                 continue
-            x0, x1 = sorted((X(0), X(v)))
-            w = max(x1 - x0, 1)
-            r = min(4, w / 2)
+            bar_left, bar_right = sorted((scale_x(0), scale_x(value)))
+            bar_width = max(bar_right - bar_left, 1)
+            radius = min(4, bar_width / 2)
             # rounded data-end, square at baseline
-            if v >= 0:
-                d = f"M{x0:.1f},{y}h{w - r:.1f}a{r},{r} 0 0 1 {r},{r}v{bh - 2 * r}a{r},{r} 0 0 1 -{r},{r}h-{w - r:.1f}z"
+            if value >= 0:
+                path_data = f"M{bar_left:.1f},{bar_top}h{bar_width - radius:.1f}a{radius},{radius} 0 0 1 {radius},{radius}v{bar_height - 2 * radius}a{radius},{radius} 0 0 1 -{radius},{radius}h-{bar_width - radius:.1f}z"
             else:
-                d = f"M{x1:.1f},{y}h-{w - r:.1f}a{r},{r} 0 0 0 -{r},{r}v{bh - 2 * r}a{r},{r} 0 0 0 {r},{r}h{w - r:.1f}z"
-            ids = ", ".join(ev_ids(s["evidence"][ci]))
-            tip = f"{cat}{' · ' + s['name'] if ns > 1 else ''}: {fmt_full(v)} {f.get('unit', '')} — {ids}"
-            out.append(f'<path d="{d}" fill="{SERIES[si % 8]}" data-tip="{escape_html(tip)}" data-ev="{escape_html(ids)}" tabindex="0"/>')
-            tx = (x1 + 6) if v >= 0 else (x0 - 6)
-            out.append(f'<text x="{tx:.1f}" y="{y + bh / 2 + 4}" class="val" text-anchor="{"start" if v >= 0 else "end"}">{fmt_full(v)}</text>')
-    out.append(f'<line x1="{X(0):.1f}" x2="{X(0):.1f}" y1="{top}" y2="{H - 22}" class="axis"/></svg>')
-    leg = legend([(s["name"], SERIES[i % 8]) for i, s in enumerate(series)]) if ns > 1 else ""
-    tv = table(["Category"] + [s["name"] + translate_ui("evidence_col") for s in series],
-               [[c] + [f"{fmt_full(s['values'][i])} ({', '.join(ev_ids(s['evidence'][i]))})" for s in series] for i, c in enumerate(cats)])
-    return "".join(out) + leg + tv
+                path_data = f"M{bar_right:.1f},{bar_top}h-{bar_width - radius:.1f}a{radius},{radius} 0 0 0 -{radius},{radius}v{bar_height - 2 * radius}a{radius},{radius} 0 0 0 {radius},{radius}h{bar_width - radius:.1f}z"
+            cited_ids = ", ".join(as_evidence_ids(series_item["evidence"][category_index]))
+            tooltip = f"{category}{' · ' + series_item['name'] if series_count > 1 else ''}: {format_full_number(value)} {figure.get('unit', '')} — {cited_ids}"
+            svg_parts.append(f'<path d="{path_data}" fill="{SERIES[series_index % 8]}" data-tip="{escape_html(tooltip)}" data-ev="{escape_html(cited_ids)}" tabindex="0"/>')
+            label_x = (bar_right + 6) if value >= 0 else (bar_left - 6)
+            svg_parts.append(f'<text x="{label_x:.1f}" y="{bar_top + bar_height / 2 + 4}" class="val" text-anchor="{"start" if value >= 0 else "end"}">{format_full_number(value)}</text>')
+    svg_parts.append(f'<line x1="{scale_x(0):.1f}" x2="{scale_x(0):.1f}" y1="{top}" y2="{height - 22}" class="axis"/></svg>')
+    legend_html = legend([(series_item["name"], SERIES[series_index % 8]) for series_index, series_item in enumerate(series)]) if series_count > 1 else ""
+    table_html = table(["Category"] + [series_item["name"] + translate_ui("evidence_col") for series_item in series],
+               [[category] + [f"{format_full_number(series_item['values'][series_index])} ({', '.join(as_evidence_ids(series_item['evidence'][series_index]))})" for series_item in series] for series_index, category in enumerate(categories)])
+    return "".join(svg_parts) + legend_html + table_html
 
 
-def line_chart(f: Figure) -> str:
+def line_chart(figure: Figure) -> str:
     """Returns the SVG of a line chart figure."""
-    series = f["series"]
-    xs = [p[0] for s in series for p in s["points"]]
-    ys = [p[1] for s in series for p in s["points"]]
-    xt, yt = nice_ticks(min(xs), max(xs), n=6), nice_ticks(min(ys + [0]), max(ys))
-    W, H, left, t, b = 680, 320, 56, 10, 44
-    r = 24 + 7 * max(len(s["name"]) for s in series) if len(series) <= 4 else 24
-    X = lambda v: left + (W - left - r) * (v - xt[0]) / (xt[-1] - xt[0])  # noqa: E731
-    Y = lambda v: t + (H - t - b) * (1 - (v - yt[0]) / (yt[-1] - yt[0]))  # noqa: E731
-    out = [f'<svg viewBox="0 0 {W} {H}" role="img" class="chart" aria-label="{escape_html(f["title"])}">']
-    for v in yt:
-        out.append(f'<line x1="{left}" x2="{W - r}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" class="grid"/>'
-                   f'<text x="{left - 6}" y="{Y(v) + 4:.1f}" class="tick" text-anchor="end">{fmt(v)}</text>')
-    for v in xt:
-        out.append(f'<text x="{X(v):.1f}" y="{H - b + 16}" class="tick" text-anchor="middle">{fmt(v)}</text>')
-    out.append(f'<line x1="{left}" x2="{W - r}" y1="{Y(yt[0]):.1f}" y2="{Y(yt[0]):.1f}" class="axis"/>')
-    if f.get("x_label"):
-        out.append(f'<text x="{(left + W - r) / 2}" y="{H - 6}" class="tick" text-anchor="middle">{escape_html(f["x_label"])}</text>')
-    if f.get("y_label"):
-        out.append(f'<text x="{left}" y="{t - 0}" class="tick" dy="-0" transform="translate(-44 {H / 2}) rotate(-90 {left} {t})" text-anchor="middle">{escape_html(f["y_label"])}</text>')
-    ends = []
-    for si, s in enumerate(series):
-        pts = sorted(s["points"])
-        d = []
-        for i, (x, y) in enumerate(pts):
-            if i and s.get("step"):
-                d.append(f"L{X(x):.1f},{Y(pts[i - 1][1]):.1f}")
-            d.append(f"{'L' if i else 'M'}{X(x):.1f},{Y(y):.1f}")
-        col = SERIES[si % 8]
-        out.append(f'<path d="{"".join(d)}" fill="none" stroke="{col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>')
-        ids = ", ".join(ev_ids(s.get("evidence")))
-        for x, y in pts:
-            tip = f"{s['name']} · {f.get('x_label', 'x')} {fmt_full(x)}: {fmt_full(y)} {f.get('unit', '')} — {ids}"
-            out.append(f'<circle cx="{X(x):.1f}" cy="{Y(y):.1f}" r="4" fill="{col}" class="dot"/>'
-                       f'<circle cx="{X(x):.1f}" cy="{Y(y):.1f}" r="11" fill="transparent" data-tip="{escape_html(tip)}" data-ev="{escape_html(ids)}" tabindex="0"/>')
-        ends.append([Y(pts[-1][1]), X(pts[-1][0]), s["name"], col])
+    series = figure["series"]
+    x_values = [point[0] for series_item in series for point in series_item["points"]]
+    y_values = [point[1] for series_item in series for point in series_item["points"]]
+    x_ticks, y_ticks = nice_ticks(min(x_values), max(x_values), tick_count=6), nice_ticks(min(y_values + [0]), max(y_values))
+    width, height, left, top, bottom = 680, 320, 56, 10, 44
+    right_margin = 24 + 7 * max(len(series_item["name"]) for series_item in series) if len(series) <= 4 else 24
+    scale_x = lambda value: left + (width - left - right_margin) * (value - x_ticks[0]) / (x_ticks[-1] - x_ticks[0])  # noqa: E731
+    scale_y = lambda value: top + (height - top - bottom) * (1 - (value - y_ticks[0]) / (y_ticks[-1] - y_ticks[0]))  # noqa: E731
+    svg_parts = [f'<svg viewBox="0 0 {width} {height}" role="img" class="chart" aria-label="{escape_html(figure["title"])}">']
+    for value in y_ticks:
+        svg_parts.append(f'<line x1="{left}" x2="{width - right_margin}" y1="{scale_y(value):.1f}" y2="{scale_y(value):.1f}" class="grid"/>'
+                   f'<text x="{left - 6}" y="{scale_y(value) + 4:.1f}" class="tick" text-anchor="end">{format_number(value)}</text>')
+    for value in x_ticks:
+        svg_parts.append(f'<text x="{scale_x(value):.1f}" y="{height - bottom + 16}" class="tick" text-anchor="middle">{format_number(value)}</text>')
+    svg_parts.append(f'<line x1="{left}" x2="{width - right_margin}" y1="{scale_y(y_ticks[0]):.1f}" y2="{scale_y(y_ticks[0]):.1f}" class="axis"/>')
+    if figure.get("x_label"):
+        svg_parts.append(f'<text x="{(left + width - right_margin) / 2}" y="{height - 6}" class="tick" text-anchor="middle">{escape_html(figure["x_label"])}</text>')
+    if figure.get("y_label"):
+        svg_parts.append(f'<text x="{left}" y="{top - 0}" class="tick" dy="-0" transform="translate(-44 {height / 2}) rotate(-90 {left} {top})" text-anchor="middle">{escape_html(figure["y_label"])}</text>')
+    end_labels = []
+    for series_index, series_item in enumerate(series):
+        points = sorted(series_item["points"])
+        path_commands = []
+        for point_index, (x_value, y_value) in enumerate(points):
+            if point_index and series_item.get("step"):
+                path_commands.append(f"L{scale_x(x_value):.1f},{scale_y(points[point_index - 1][1]):.1f}")
+            path_commands.append(f"{'L' if point_index else 'M'}{scale_x(x_value):.1f},{scale_y(y_value):.1f}")
+        color = SERIES[series_index % 8]
+        svg_parts.append(f'<path d="{"".join(path_commands)}" fill="none" stroke="{color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>')
+        cited_ids = ", ".join(as_evidence_ids(series_item.get("evidence")))
+        for x_value, y_value in points:
+            tooltip = f"{series_item['name']} · {figure.get('x_label', 'x')} {format_full_number(x_value)}: {format_full_number(y_value)} {figure.get('unit', '')} — {cited_ids}"
+            svg_parts.append(f'<circle cx="{scale_x(x_value):.1f}" cy="{scale_y(y_value):.1f}" r="4" fill="{color}" class="dot"/>'
+                       f'<circle cx="{scale_x(x_value):.1f}" cy="{scale_y(y_value):.1f}" r="11" fill="transparent" data-tip="{escape_html(tooltip)}" data-ev="{escape_html(cited_ids)}" tabindex="0"/>')
+        end_labels.append([scale_y(points[-1][1]), scale_x(points[-1][0]), series_item["name"], color])
     if len(series) <= 4:  # direct end labels with leader lines, spread to avoid collisions
-        ends.sort()
-        for i in range(1, len(ends)):
-            ends[i][0] = max(ends[i][0], ends[i - 1][0] + 15)
-        for yl, xe, name, _col in ends:
-            ye = Y([p for s in series if s["name"] == name for p in sorted(s["points"])][-1][1])
-            out.append(f'<line x1="{xe + 6:.1f}" y1="{ye:.1f}" x2="{W - r + 8}" y2="{yl:.1f}" class="leader"/>'
-                       f'<text x="{W - r + 12}" y="{yl + 4:.1f}" class="lab">{escape_html(name)}</text>')
-    out.append("</svg>")
-    leg = legend([(s["name"], SERIES[i % 8]) for i, s in enumerate(series)]) if len(series) > 1 else ""
-    rows = [[s["name"], fmt_full(x), fmt_full(y), ", ".join(ev_ids(s.get("evidence")))] for s in series for x, y in sorted(s["points"])]
-    return "".join(out) + leg + table(["Series", f.get("x_label", "x"), f.get("y_label", "y"), "Evidence"], rows)
+        end_labels.sort()
+        for point_index in range(1, len(end_labels)):
+            end_labels[point_index][0] = max(end_labels[point_index][0], end_labels[point_index - 1][0] + 15)
+        for label_y, end_x, name, _color in end_labels:
+            end_y = scale_y([point for series_item in series if series_item["name"] == name for point in sorted(series_item["points"])][-1][1])
+            svg_parts.append(f'<line x1="{end_x + 6:.1f}" y1="{end_y:.1f}" x2="{width - right_margin + 8}" y2="{label_y:.1f}" class="leader"/>'
+                       f'<text x="{width - right_margin + 12}" y="{label_y + 4:.1f}" class="lab">{escape_html(name)}</text>')
+    svg_parts.append("</svg>")
+    legend_html = legend([(series_item["name"], SERIES[point_index % 8]) for point_index, series_item in enumerate(series)]) if len(series) > 1 else ""
+    table_rows = [[series_item["name"], format_full_number(x_value), format_full_number(y_value), ", ".join(as_evidence_ids(series_item.get("evidence")))] for series_item in series for x_value, y_value in sorted(series_item["points"])]
+    return "".join(svg_parts) + legend_html + table(["Series", figure.get("x_label", "x"), figure.get("y_label", "y"), "Evidence"], table_rows)
 
 
-def figure_html(f: Figure, ev: Mapping[str, Evidence]) -> str:
+def figure_html(figure: Figure, evidence_by_id: Mapping[str, Evidence]) -> str:
     """Returns the HTML of a figure: its chart, caption, unit, note and the Evidence it cites."""
-    body = bar_chart(f) if f["type"] == "bar" else line_chart(f)
+    body = bar_chart(figure) if figure["type"] == "bar" else line_chart(figure)
     body = re.sub(r"(<svg.*?</svg>)", r'<div class="cw">\1</div>', body, count=1, flags=re.S)
-    ids = sorted(fig_ids(f))
-    src = ", ".join(f'<a href="{EVDIR}/{i}.md" data-ev="{i}">{i}</a>' + (f' <span class="flag">{translate_ui(ev[i]["audit"])}</span>' if i in ev and ev[i]["audit"] != "passed" else "") for i in ids)
-    unit = f' <span class="unit">{escape_html(f["unit"])}</span>' if f.get("unit") else ""
-    note = f'<p class="note">{escape_html(f["note"])}</p>' if f.get("note") else ""
-    return (f'<figure class="fig" id="fig-{escape_html(f["id"])}"><figcaption><b>{escape_html(f["title"])}</b>{unit}'
-            f'<span>{escape_html(f.get("caption", ""))}</span></figcaption>{body}{note}<p class="src">{translate_ui("evidence_label")}: {src}</p></figure>')
+    evidence_ids = sorted(figure_evidence_ids(figure))
+    sources = ", ".join(f'<a href="{EVIDENCE_FOLDER}/{evidence_id}.md" data-ev="{evidence_id}">{evidence_id}</a>' + (f' <span class="flag">{translate_ui(evidence_by_id[evidence_id]["audit"])}</span>' if evidence_id in evidence_by_id and evidence_by_id[evidence_id]["audit"] != "passed" else "") for evidence_id in evidence_ids)
+    unit = f' <span class="unit">{escape_html(figure["unit"])}</span>' if figure.get("unit") else ""
+    note = f'<p class="note">{escape_html(figure["note"])}</p>' if figure.get("note") else ""
+    return (f'<figure class="fig" id="fig-{escape_html(figure["id"])}"><figcaption><b>{escape_html(figure["title"])}</b>{unit}'
+            f'<span>{escape_html(figure.get("caption", ""))}</span></figcaption>{body}{note}<p class="src">{translate_ui("evidence_label")}: {sources}</p></figure>')
 
 
 # ---------- page ----------
@@ -1030,107 +1030,107 @@ if(keys.includes(location.hash.slice(1)))scrollTo(0,0);  // undo the browser's j
 """
 
 
-def link_ids(md: str) -> str:
+def link_evidence_ids(markdown_text: str) -> str:
     # bare IDs become links; already-linked IDs ([E-…](../agent/evidence/E-….md)) are left alone
     """Returns the Markdown with each bare Evidence ID turned into a link to its file."""
-    return re.sub(rf"(?<![\[/\w-])({EID})(?![\]\w-])", lambda m: f"[{m.group(1)}]({EVDIR}/{m.group(1)}.md)", md)
+    return re.sub(rf"(?<![\[/\w-])({EVIDENCE_ID_PATTERN})(?![\]\w-])", lambda match: f"[{match.group(1)}]({EVIDENCE_FOLDER}/{match.group(1)}.md)", markdown_text)
 
 
-def _dimension_heading(m: re.Match[str], *, span: tuple[int, int], sec_no: str, dims: list[tuple[str, str, str]],
-                       figures_by_dim: dict[str, list[str]]) -> str:
-    """An h3 of the body (m) with the figures of its Dimension after it; in section 2 (span) it opens a numbered card
-    and is recorded in dims."""
-    name = html.unescape(m.group(1))
+def _dimension_heading(match: re.Match[str], *, span: tuple[int, int], section_number: str, dimensions: list[tuple[str, str, str]],
+                       figures_by_dimension: dict[str, list[str]]) -> str:
+    """An h3 of the body (match) with the figures of its Dimension after it; in section 2 (span) it opens a numbered card
+    and is recorded in dimensions."""
+    name = html.unescape(match.group(1))
     anchor = "dim-" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-    lead = m.group(2) or ""
-    figs = "".join(figures_by_dim.pop(name, []))
-    if not span[0] <= m.start() < span[1]:
-        return f'<h3 id="{anchor}">{m.group(1)}</h3>' + lead + figs
+    lead = match.group(2) or ""
+    figures_html = "".join(figures_by_dimension.pop(name, []))
+    if not span[0] <= match.start() < span[1]:
+        return f'<h3 id="{anchor}">{match.group(1)}</h3>' + lead + figures_html
     # a Dimension: numbered from its section, and opening a card that runs to the next Dimension
-    num = f"{sec_no}.{len(dims) + 1}"
-    dims.append((anchor, num, m.group(1)))
+    dimension_number = f"{section_number}.{len(dimensions) + 1}"
+    dimensions.append((anchor, dimension_number, match.group(1)))
     lead = lead.replace("<p>", '<p class="lede">', 1)
-    return f'<section class="dim" id="{anchor}"><h3><span class="dnum">{num}</span> {m.group(1)}</h3>' + lead + figs
+    return f'<section class="dim" id="{anchor}"><h3><span class="dnum">{dimension_number}</span> {match.group(1)}</h3>' + lead + figures_html
 
 
-def _dimension_cards(m: re.Match[str], nav: str) -> str:
-    """Section 2 with the jump list (nav) under its heading; each card closed where the next one opens, the last at the
+def _dimension_cards(match: re.Match[str], navigation: str) -> str:
+    """Section 2 with the jump list (navigation) under its heading; each card closed where the next one opens, the last at the
     section's end."""
-    intro, *cs = re.split(r'(?=<section class="dim")', m.group(3))
+    intro, *cards = re.split(r'(?=<section class="dim")', match.group(3))
     # inside a card, a block label opening its paragraph is a small label on its own line, so it drops the colon
-    cs = [re.sub(rf"<p><strong>({LABEL_RE})</strong>:\s*", r'<p><strong class="blabel">\1</strong>', c) for c in cs]
-    return m.group(1) + nav + intro + "".join(c + "</section>" for c in cs)
+    cards = [re.sub(rf"<p><strong>({LABEL_RE})</strong>:\s*", r'<p><strong class="blabel">\1</strong>', card) for card in cards]
+    return match.group(1) + navigation + intro + "".join(card + "</section>" for card in cards)
 
 
-def render_body(report_md: str, figures_by_dim: dict[str, list[str]]) -> str:
+def render_body(report_md: str, figures_by_dimension: dict[str, list[str]]) -> str:
     """Returns the report Markdown rendered to the HTML body, with its figures placed in their dimensions."""
-    md = re.sub(r"^# .*\n", "", report_md, count=1)  # title goes in the header
+    markdown_text = re.sub(r"^# .*\n", "", report_md, count=1)  # title goes in the header
     # the preamble before section 1 (date and mode line, translation note, disclaimer) is left out:
     # the page header carries the disclaimer, and a date like "17. 11. 2026" would render as a list
-    md = md[md.index("\n## ") + 1:] if "\n## " in md else md
-    md = re.sub(r"^(?![ \t]*[-*] |[ \t]*\d+\. )(.+)\n(?=[ \t]*(?:[-*]|\d+\.) )", r"\1\n\n", md, flags=re.M)  # lists need a blank line before them
-    md = re.sub(rf"^(.+)\n(?=\*\*(?:{LABEL_RE})\*\*)", r"\1\n\n", md, flags=re.M)  # so do crux labels, or a lead paragraph swallows them
-    md = link_ids(md)
-    body = markdown.markdown(md, extensions=["tables", "sane_lists"])
-    # Evidence links, however the Report wrote the path (evidence/… or ../agent/evidence/…), point at EVDIR
-    body = re.sub(rf'<a href="(?:[\w.%-]+/)*evidence/({EID})\.md">', lambda m: f'<a class="ev" href="{EVDIR}/{m.group(1)}.md" data-ev="{m.group(1)}">', body)
-    body = re.sub(STATUS_MARK, lambda m: f'<span class="status">{escape_html(translate_ui(STATUS_WORDS[m.group(1)]))}</span>', body)
+    markdown_text = markdown_text[markdown_text.index("\n## ") + 1:] if "\n## " in markdown_text else markdown_text
+    markdown_text = re.sub(r"^(?![ \t]*[-*] |[ \t]*\d+\. )(.+)\n(?=[ \t]*(?:[-*]|\d+\.) )", r"\1\n\n", markdown_text, flags=re.M)  # lists need a blank line before them
+    markdown_text = re.sub(rf"^(.+)\n(?=\*\*(?:{LABEL_RE})\*\*)", r"\1\n\n", markdown_text, flags=re.M)  # so do crux labels, or a lead paragraph swallows them
+    markdown_text = link_evidence_ids(markdown_text)
+    body = markdown.markdown(markdown_text, extensions=["tables", "sane_lists"])
+    # Evidence links, however the Report wrote the path (evidence/… or ../agent/evidence/…), point at EVIDENCE_FOLDER
+    body = re.sub(rf'<a href="(?:[\w.%-]+/)*evidence/({EVIDENCE_ID_PATTERN})\.md">', lambda match: f'<a class="ev" href="{EVIDENCE_FOLDER}/{match.group(1)}.md" data-ev="{match.group(1)}">', body)
+    body = re.sub(STATUS_MARK, lambda match: f'<span class="status">{escape_html(translate_ui(STATUS_WORDS[match.group(1)]))}</span>', body)
     # only block labels ("**Settled**:"); a label word in running text (old Methodology bullets) is left as written
-    body = re.sub(rf"<strong>({LABEL_RE})</strong>(?: \([^)]*\))?(?=:)", lambda m: f"<strong>{escape_html(translate_ui('label_' + LABEL_WORDS[m.group(1)]))}</strong>", body)
+    body = re.sub(rf"<strong>({LABEL_RE})</strong>(?: \([^)]*\))?(?=:)", lambda match: f"<strong>{escape_html(translate_ui('label_' + LABEL_WORDS[match.group(1)]))}</strong>", body)
 
     # section 2: a paragraph between a Dimension heading and its first label is its lead paragraph,
     # styled as a lede, with the Dimension's figures after it
-    sec2_re = re.compile(r"(<h2>(2)\..*?</h2>)(.*?)(?=<h2>|\Z)", re.S)  # (heading, its number, content)
-    sec2 = sec2_re.search(body)
-    span, sec_no = (sec2.span(), sec2.group(2)) if sec2 else ((0, 0), "")
-    dims: list[tuple[str, str, str]] = []  # (anchor, number, heading html) of section 2's Dimensions, in order
+    section_two_pattern = re.compile(r"(<h2>(2)\..*?</h2>)(.*?)(?=<h2>|\Z)", re.S)  # (heading, its number, content)
+    section_two = section_two_pattern.search(body)
+    span, section_number = (section_two.span(), section_two.group(2)) if section_two else ((0, 0), "")
+    dimensions: list[tuple[str, str, str]] = []  # (anchor, number, heading html) of section 2's Dimensions, in order
     body = re.sub(rf"<h3>(.+?)</h3>(\s*<p>(?!<strong>(?:{LABEL_RE})</strong>).*?</p>)?",
-                  lambda m: _dimension_heading(m, span=span, sec_no=sec_no, dims=dims, figures_by_dim=figures_by_dim),
+                  lambda match: _dimension_heading(match, span=span, section_number=section_number, dimensions=dimensions, figures_by_dimension=figures_by_dimension),
                   body, flags=re.S)
-    if dims:
+    if dimensions:
         # a link in a heading would nest inside the jump link, so the jump list keeps only its text
-        text: Callable[[str], str] = lambda h: re.sub(r"</?a\b[^>]*>", "", h)  # noqa: E731
-        jump = "".join(f'<li><a href="#{a}"><span class="dnum">{n}</span> {text(h)}</a></li>' for a, n, h in dims)
-        nav = f'<nav class="dimjump" aria-label="{escape_html(translate_ui("dim_jump"))}"><ol>{jump}</ol></nav>'
-        body = sec2_re.sub(lambda m: _dimension_cards(m, nav), body, count=1)
+        strip_links: Callable[[str], str] = lambda heading: re.sub(r"</?a\b[^>]*>", "", heading)  # noqa: E731
+        jump = "".join(f'<li><a href="#{anchor}"><span class="dnum">{number}</span> {strip_links(heading)}</a></li>' for anchor, number, heading in dimensions)
+        navigation = f'<nav class="dimjump" aria-label="{escape_html(translate_ui("dim_jump"))}"><ol>{jump}</ol></nav>'
+        body = section_two_pattern.sub(lambda match: _dimension_cards(match, navigation), body, count=1)
     body = re.sub(rf"<h2>((?:\d+\. )?{re.escape(translate_ui('method_word'))}\b)", r'<h2 id="methodology">\1', body, count=1)
     return body
 
 
-def confrontation_html(text: str, ev: Mapping[str, Evidence]) -> str:
+def confrontation_html(text: str, evidence_by_id: Mapping[str, Evidence]) -> str:
     """The Confrontation tab: per Dimension, the turns as chat bubbles, Pro on the left and Con on the right.
     Evidence that did not pass the Audit carries a badge whose tooltip is the Auditor's Result."""
-    out = [f'<section id="confrontation"><h2>{escape_html(translate_ui("nav_confrontation"))}</h2><div class="notice">{escape_html(translate_ui("confrontation_note"))}</div>']
-    for sec in parse_confrontation(text):
-        anchor = "conf-" + re.sub(r"[^a-z0-9]+", "-", sec["dim"].lower()).strip("-")
-        out.append(f'<h3 id="{anchor}">{escape_html(sec["dim"])}</h3><div class="conv">')
-        for t in sec["turns"]:
-            body = markdown.markdown(link_ids(t["text"]))
-            body = re.sub(rf'<a href="(?:[\w.%-]+/)*evidence/({EID})\.md">(.*?)</a>', lambda m: (
-                f'<a class="ev" href="{EVDIR}/{m.group(1)}.md" data-ev="{m.group(1)}">{m.group(2)}</a>'
-                + (f'<span class="flag" data-tip="{escape_html(ev[m.group(1)]["result"] or translate_ui(ev[m.group(1)]["audit"]))}" tabindex="0">{escape_html(translate_ui(ev[m.group(1)]["audit"]))}</span>'
-                   if m.group(1) in ev and ev[m.group(1)]["audit"] != "passed" else "")), body)
-            ids = ", ".join(t["shown"]) + (f' · {escape_html(translate_ui("not_shown"))}: {", ".join(t["hidden"])}' if t["hidden"] else "")
-            out.append(f'<div class="turn {t["side"].lower()}"><div class="who">{escape_html(t["label"])}</div>'
-                       f'<div class="bubble">{body}</div><div class="ids">{ids}</div></div>')
-        out.append("</div>")
-    out.append("</section>")
-    return "".join(out)
+    html_parts = [f'<section id="confrontation"><h2>{escape_html(translate_ui("nav_confrontation"))}</h2><div class="notice">{escape_html(translate_ui("confrontation_note"))}</div>']
+    for dimension_section in parse_confrontation(text):
+        anchor = "conf-" + re.sub(r"[^a-z0-9]+", "-", dimension_section["dim"].lower()).strip("-")
+        html_parts.append(f'<h3 id="{anchor}">{escape_html(dimension_section["dim"])}</h3><div class="conv">')
+        for turn in dimension_section["turns"]:
+            body = markdown.markdown(link_evidence_ids(turn["text"]))
+            body = re.sub(rf'<a href="(?:[\w.%-]+/)*evidence/({EVIDENCE_ID_PATTERN})\.md">(.*?)</a>', lambda match: (
+                f'<a class="ev" href="{EVIDENCE_FOLDER}/{match.group(1)}.md" data-ev="{match.group(1)}">{match.group(2)}</a>'
+                + (f'<span class="flag" data-tip="{escape_html(evidence_by_id[match.group(1)]["result"] or translate_ui(evidence_by_id[match.group(1)]["audit"]))}" tabindex="0">{escape_html(translate_ui(evidence_by_id[match.group(1)]["audit"]))}</span>'
+                   if match.group(1) in evidence_by_id and evidence_by_id[match.group(1)]["audit"] != "passed" else "")), body)
+            cited_ids = ", ".join(turn["shown"]) + (f' · {escape_html(translate_ui("not_shown"))}: {", ".join(turn["hidden"])}' if turn["hidden"] else "")
+            html_parts.append(f'<div class="turn {turn["side"].lower()}"><div class="who">{escape_html(turn["label"])}</div>'
+                       f'<div class="bubble">{body}</div><div class="ids">{cited_ids}</div></div>')
+        html_parts.append("</div>")
+    html_parts.append("</section>")
+    return "".join(html_parts)
 
 
-def layout(p: Path) -> tuple[Path, Path]:
+def layout(project_folder: Path) -> tuple[Path, Path]:
     """(agent dir, outputs dir) for a project folder, its agent/ folder, or an older flat debate folder."""
-    p = p.resolve()
-    if (p / "agent").is_dir():
-        return p / "agent", p / "outputs"
-    if p.name == "agent":
-        return p, p.parent / "outputs"
-    return p, p
+    project_folder = project_folder.resolve()
+    if (project_folder / "agent").is_dir():
+        return project_folder / "agent", project_folder / "outputs"
+    if project_folder.name == "agent":
+        return project_folder, project_folder.parent / "outputs"
+    return project_folder, project_folder
 
 
 def main() -> None:
     """Builds the HTML report for a debate folder from the command line arguments, or the Short Report with `--short`."""
-    global UI, EVDIR
+    global UI, EVIDENCE_FOLDER
     args = sys.argv[1:]
     if "--short" in args:  # the Short Report has its own builder
         args.remove("--short")
@@ -1139,104 +1139,104 @@ def main() -> None:
         return
     lang = None
     if "--lang" in args:
-        i = args.index("--lang")
-        lang = args[i + 1].lower()
-        del args[i:i + 2]
-    folder, outdir = layout(Path(args[0]))
-    EVDIR = urllib.parse.quote(os.path.relpath(folder / "evidence", outdir))
-    sfx = f"-{lang}" if lang else ""
-    pick = lambda name, ext, d=folder: d / f"{name}{sfx}{ext}" if (d / f"{name}{sfx}{ext}").exists() else d / f"{name}{ext}"  # noqa: E731
-    report_p = pick("report", ".md", outdir)
-    if lang and report_p.name == "report.md":
-        print(f"report-{lang}.md missing in {outdir}")
+        lang_index = args.index("--lang")
+        lang = args[lang_index + 1].lower()
+        del args[lang_index:lang_index + 2]
+    folder, output_folder = layout(Path(args[0]))
+    EVIDENCE_FOLDER = urllib.parse.quote(os.path.relpath(folder / "evidence", output_folder))
+    suffix = f"-{lang}" if lang else ""
+    pick_file = lambda name, extension, directory=folder: directory / f"{name}{suffix}{extension}" if (directory / f"{name}{suffix}{extension}").exists() else directory / f"{name}{extension}"  # noqa: E731
+    report_path = pick_file("report", ".md", output_folder)
+    if lang and report_path.name == "report.md":
+        print(f"report-{lang}.md missing in {output_folder}")
         return
-    if not report_p.exists():
-        print(f"report.md missing in {outdir}")
+    if not report_path.exists():
+        print(f"report.md missing in {output_folder}")
         return
-    report = report_p.read_text(encoding="utf-8")
-    problems.extend(numcheck.check_prose(report, report_p.name, folder / "evidence"))
-    motion, domain_tiers, report_lang = read_motion(folder, lang=lang)
-    code = lang or LANG_NAMES.get(report_lang.lower(), "en" if not report_lang else None)
-    if code not in STRINGS:
-        problems.append(f"LANG {lang or report_lang}: no interface strings; using English")
-        code = "en"
-    UI = STRINGS[code]
-    ev = load_evidence(folder)
-    for e in ev.values():  # relative links are written from agent/; the page lives in outputs/
-        if e["url"] and not re.match(r"[a-z][a-z0-9+.-]*:", e["url"], re.I):
-            e["url"] = urllib.parse.quote(os.path.relpath(folder / e["url"], outdir))
+    report = report_path.read_text(encoding="utf-8")
+    problems.extend(numcheck.check_prose(report, report_path.name, folder / "evidence"))
+    motion, domain_tiers, report_language = read_motion(folder, lang=lang)
+    language_code = lang or LANG_NAMES.get(report_language.lower(), "en" if not report_language else None)
+    if language_code not in STRINGS:
+        problems.append(f"LANG {lang or report_language}: no interface strings; using English")
+        language_code = "en"
+    UI = STRINGS[language_code]
+    evidence_by_id = load_evidence(folder)
+    for evidence in evidence_by_id.values():  # relative links are written from agent/; the page lives in outputs/
+        if evidence["url"] and not re.match(r"[a-z][a-z0-9+.-]*:", evidence["url"], re.I):
+            evidence["url"] = urllib.parse.quote(os.path.relpath(folder / evidence["url"], output_folder))
     claims, concessions = load_cases(folder)
     cruxes = crux_map(report)
-    state_p = folder / "state.md"
-    reqs = unmet_requests(state_p.read_text(encoding="utf-8")) if state_p.exists() else None
+    state_path = folder / "state.md"
+    evidence_requests = unmet_requests(state_path.read_text(encoding="utf-8")) if state_path.exists() else None
 
-    figs = []
-    fp = pick("figures", ".json")
-    if fp.exists():
+    figures = []
+    figures_path = pick_file("figures", ".json")
+    if figures_path.exists():
         try:
-            figs = json.loads(fp.read_text(encoding="utf-8")).get("figures", [])
-        except json.JSONDecodeError as e:
-            problems.append(f"FIGURE figures.json: invalid JSON — {e}")
-    by_dim: dict[str, list[str]] = {}
+            figures = json.loads(figures_path.read_text(encoding="utf-8")).get("figures", [])
+        except json.JSONDecodeError as error:
+            problems.append(f"FIGURE figures.json: invalid JSON — {error}")
+    figures_by_dimension: dict[str, list[str]] = {}
     general: list[str] = []
-    for f in figs:
-        if not check_figure(f, ev):
+    for figure in figures:
+        if not check_figure(figure, evidence_by_id):
             continue
-        h = figure_html(f, ev)
-        (by_dim.setdefault(f["dimension"], []) if f.get("dimension") else general).append(h)
-    known = {c["dim"] for c in cruxes}
-    for d in list(by_dim):
-        if d not in known:
-            problems.append(f"FIGURE: dimension '{d}' is not a '### ' heading in section 2 of report.md; shown under Key figures")
-            general += by_dim.pop(d)
+        figure_markup = figure_html(figure, evidence_by_id)
+        (figures_by_dimension.setdefault(figure["dimension"], []) if figure.get("dimension") else general).append(figure_markup)
+    known = {crux["dim"] for crux in cruxes}
+    for dimension in list(figures_by_dimension):
+        if dimension not in known:
+            problems.append(f"FIGURE: dimension '{dimension}' is not a '### ' heading in section 2 of report.md; shown under Key figures")
+            general += figures_by_dimension.pop(dimension)
 
-    body = render_body(report, by_dim)
+    body = render_body(report, figures_by_dimension)
     # the Confrontation in this Report's language; a translated Report shows none until it is translated
-    cp = outdir / f"confrontation{sfx}.md"
-    confrontation = confrontation_html(cp.read_text(encoding="utf-8"), ev) if cp.exists() else ""
-    title_m = re.match(r"^# (.+)$", report, re.M)
-    title = title_m.group(1) if title_m else "Debate Report"
-    cited = set(re.findall(EID, body + confrontation)) | {i for f in figs for i in fig_ids(f)}
-    evdata = {i: {k: v for k, v in ev[i].items() if k not in ("id", "side", "kind", "numbers", "calc_result")} for i in sorted(cited) if i in ev}
-    key = (f'<section id="figures"><h2>{escape_html(translate_ui("nav_figures"))}</h2><p class="lede">{escape_html(translate_ui("figures_lede"))}</p>'
+    confrontation_path = output_folder / f"confrontation{suffix}.md"
+    confrontation = confrontation_html(confrontation_path.read_text(encoding="utf-8"), evidence_by_id) if confrontation_path.exists() else ""
+    title_match = re.match(r"^# (.+)$", report, re.M)
+    title = title_match.group(1) if title_match else "Debate Report"
+    cited = set(re.findall(EVIDENCE_ID_PATTERN, body + confrontation)) | {evidence_id for figure in figures for evidence_id in figure_evidence_ids(figure)}
+    evidence_data = {evidence_id: {figures_section_html: value for figures_section_html, value in evidence_by_id[evidence_id].items() if figures_section_html not in ("id", "side", "kind", "numbers", "calc_result")} for evidence_id in sorted(cited) if evidence_id in evidence_by_id}
+    figures_section_html = (f'<section id="figures"><h2>{escape_html(translate_ui("nav_figures"))}</h2><p class="lede">{escape_html(translate_ui("figures_lede"))}</p>'
            + "".join(general) + "</section>") if general else ""
     # the heading is the Report's own (neutral) title; the Motion is shown below it, labelled
     heading = re.sub(r"^(?:Debate Report|Poročilo o razpravi): ", "", title)
-    mline = f'<p class="motion"><span>{escape_html(translate_ui("motion_label"))}</span> {escape_html(motion)}</p>' if motion else ""
+    motion_line = f'<p class="motion"><span>{escape_html(translate_ui("motion_label"))}</span> {escape_html(motion)}</p>' if motion else ""
     # Methodology gets its own tab; report.md keeps it in place. Everything from its heading on is taken,
     # since the methodology template puts it last (section 8).
-    cut = body.find('<h2 id="methodology">')
-    body, method = (body[:cut], body[cut:]) if cut >= 0 else (body, "")
+    methodology_start = body.find('<h2 id="methodology">')
+    body, method = (body[:methodology_start], body[methodology_start:]) if methodology_start >= 0 else (body, "")
     # Tabs in order: (key = URL hash and the id of an element in the panel, label key, panel content).
     # A tab with no content is not shown; a later tab is one more entry here.
-    tabs = [(k, label, content) for k, label, content in [
+    tabs = [(tab_id, label, content) for tab_id, label, content in [
         ("report", "nav_report", f'<article id="report"><h2>{escape_html(translate_ui("nav_report"))}</h2>{body}</article>'),
-        ("record", "nav_record", record_charts(ev, claims, concessions, cruxes, domain_tiers, reqs=reqs) + key),
+        ("record", "nav_record", record_charts(evidence_by_id, claims, concessions, cruxes, domain_tiers, evidence_requests=evidence_requests) + figures_section_html),
         ("confrontation", "nav_confrontation", confrontation),
         ("methodology", "nav_method", f'<article class="method">{method}</article>' if method else ""),
     ] if content]
     # each tab's content must keep an element with id=key: the link is the jump-menu target without JavaScript
-    nav = "".join(f'<a href="#{k}">{escape_html(translate_ui(label))}</a>'
-                  + (f'<a class="jump" href="#figures">{escape_html(translate_ui("nav_figures"))}</a>' if k == "record" and general else "")
-                  for k, label, _ in tabs)
-    panels = "\n".join(f'<div class="panel" id="panel-{k}">{content}</div>' for k, _, content in tabs)
-    ui = dict(translate_ui("dlg"), results={k: translate_ui(k) for k in AUDIT}, evdir=EVDIR)
+    nav = "".join(f'<a href="#{tab_id}">{escape_html(translate_ui(label))}</a>'
+                  + (f'<a class="jump" href="#figures">{escape_html(translate_ui("nav_figures"))}</a>' if tab_id == "record" and general else "")
+                  for tab_id, label, _ in tabs)
+    panels = "\n".join(f'<div class="panel" id="panel-{tab_id}">{content}</div>' for tab_id, _, content in tabs)
+    interface_data = dict(translate_ui("dlg"), results={tab_id: translate_ui(tab_id) for tab_id in AUDIT}, evdir=EVIDENCE_FOLDER)
     page = f"""<!doctype html><html lang="{UI['lang']}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{escape_html(heading[:100])}</title><style>{CSS}</style></head><body><main>
-<header class="top"><div class="kicker">{escape_html(translate_ui("kicker"))}</div><h1>{escape_html(heading)}</h1>{mline}
+<header class="top"><div class="kicker">{escape_html(translate_ui("kicker"))}</div><h1>{escape_html(heading)}</h1>{motion_line}
 <div class="notice">{escape_html(translate_ui("notice"))}</div>
 <nav class="toc">{nav}</nav></header>
 {panels}
 </main><div id="tip" role="tooltip"></div><dialog id="evdlg"></dialog>
-<script type="application/json" id="evdata">{json.dumps(evdata, ensure_ascii=False).replace("</", "<\\/")}</script>
-<script type="application/json" id="uidata">{json.dumps(ui, ensure_ascii=False).replace("</", "<\\/")}</script>
+<script type="application/json" id="evdata">{json.dumps(evidence_data, ensure_ascii=False).replace("</", "<\\/")}</script>
+<script type="application/json" id="uidata">{json.dumps(interface_data, ensure_ascii=False).replace("</", "<\\/")}</script>
 <script>{JS}</script></body></html>"""
-    outdir.mkdir(exist_ok=True)
-    out = outdir / f"report{sfx}.html"
-    out.write_text(page, encoding="utf-8")
-    for p in problems:
-        print(p)
-    print(f"{out.name} written: {len(figs)} figures, {len(evdata)} Evidence embedded")
+    output_folder.mkdir(exist_ok=True)
+    output_path = output_folder / f"report{suffix}.html"
+    output_path.write_text(page, encoding="utf-8")
+    for problem in problems:
+        print(problem)
+    print(f"{output_path.name} written: {len(figures)} figures, {len(evidence_data)} Evidence embedded")
 
 
 if __name__ == "__main__":

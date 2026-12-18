@@ -16,9 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills/debate/s
 import report_html  # noqa: E402
 
 
-def group(match: re.Match[str] | None, n: int) -> str:
+def group(match: re.Match[str] | None, group_number: int) -> str:
     assert match is not None
-    return match.group(n)
+    return match.group(group_number)
 
 
 @pytest.fixture(autouse=True)
@@ -66,29 +66,29 @@ The act replaces the flat rate with three bands.
 """
 
 
-def section2(body: str) -> str:
+def extract_section_2(body: str) -> str:
     return group(re.search(r"<h2>2\..*?(?=<h2>|\Z)", body, re.S), 0)
 
 
 def test_each_dimension_is_a_numbered_card_holding_its_heading_lead_figures_and_blocks() -> None:
-    fig = '<figure class="fig">CHART</figure>'
-    body = report_html.render_body(REPORT, {"Tax bands": [fig]})
+    figure_html = '<figure class="fig">CHART</figure>'
+    body = report_html.render_body(REPORT, {"Tax bands": [figure_html]})
     cards = re.findall(r'<section class="dim" id="([^"]+)">(.*?)</section>', body, re.S)
-    assert [c[0] for c in cards] == ["dim-tax-bands", "dim-vat-on-energy"]
+    assert [card[0] for card in cards] == ["dim-tax-bands", "dim-vat-on-energy"]
     first, second = cards[0][1], cards[1][1]
     assert re.search(r'<h3><span class="dnum">2\.1</span> Tax bands</h3>', first)
     assert re.search(r'<h3><span class="dnum">2\.2</span> VAT on energy</h3>', second)
-    assert first.index('<p class="lede">The act replaces') < first.index(fig) < first.index("One settled fact") < first.index("simplicity")
+    assert first.index('<p class="lede">The act replaces') < first.index(figure_html) < first.index("One settled fact") < first.index("simplicity")
     assert "Another fact" in second and "Another fact" not in first
 
 
 def test_section_2_opens_with_a_jump_list_linking_every_dimension_card() -> None:
-    sec = section2(report_html.render_body(REPORT, {}))
-    jump = re.search(r'<nav class="dimjump"[^>]*>(.*?)</nav>', sec, re.S)
-    assert jump and sec.index("</h2>") < jump.start() < sec.index('<section class="dim"')
+    section_html = extract_section_2(report_html.render_body(REPORT, {}))
+    jump = re.search(r'<nav class="dimjump"[^>]*>(.*?)</nav>', section_html, re.S)
+    assert jump and section_html.index("</h2>") < jump.start() < section_html.index('<section class="dim"')
     links = re.findall(r'<a href="#([^"]+)"><span class="dnum">([\d.]+)</span> ([^<]+)</a>', jump.group(1))
     assert links == [("dim-tax-bands", "2.1", "Tax bands"), ("dim-vat-on-energy", "2.2", "VAT on energy")]
-    card_ids = re.findall(r'<section class="dim" id="([^"]+)">', sec)
+    card_ids = re.findall(r'<section class="dim" id="([^"]+)">', section_html)
     assert [link[0] for link in links] == card_ids
 
 
@@ -100,8 +100,8 @@ def test_a_link_in_a_dimension_heading_is_not_nested_inside_its_jump_link() -> N
 
 def test_jump_list_label_is_translated() -> None:
     report_html.UI = report_html.STRINGS["sl"]
-    sec = section2(report_html.render_body(REPORT, {}))
-    label = group(re.search(r'<nav class="dimjump" aria-label="([^"]+)">', sec), 1)
+    section_html = extract_section_2(report_html.render_body(REPORT, {}))
+    label = group(re.search(r'<nav class="dimjump" aria-label="([^"]+)">', section_html), 1)
     assert label == report_html.STRINGS["sl"]["dim_jump"] != report_html.STRINGS["en"]["dim_jump"]
 
 
@@ -117,11 +117,11 @@ def test_a_report_without_section_2_dimensions_has_no_jump_list_or_cards() -> No
 ])
 def test_block_labels_in_section_2_are_marked_as_block_labels_without_their_colon(written: tuple[str, str, str], shown: tuple[str, str, str]) -> None:
     report = REPORT
-    for old, new in zip(("Settled", "Open questions", "Depends on your values"), written, strict=False):
-        report = report.replace(f"**{old}**:\n", f"**{new}**:\n")
-    sec = section2(report_html.render_body(report, {}))
-    assert re.findall(r'<strong class="blabel">([^<]+)</strong>', sec) == [*shown, "Settled"]
-    assert '</strong>:' not in sec.replace('<strong>Does it cost more?</strong>', '')
+    for english_label, written_label in zip(("Settled", "Open questions", "Depends on your values"), written, strict=False):
+        report = report.replace(f"**{english_label}**:\n", f"**{written_label}**:\n")
+    section_html = extract_section_2(report_html.render_body(report, {}))
+    assert re.findall(r'<strong class="blabel">([^<]+)</strong>', section_html) == [*shown, "Settled"]
+    assert '</strong>:' not in section_html.replace('<strong>Does it cost more?</strong>', '')
 
 
 def test_label_words_outside_section_2_stay_as_written() -> None:

@@ -10,27 +10,27 @@ from pathlib import Path
 LEDGER = Path(__file__).resolve().parents[1] / "skills" / "debate" / "scripts" / "ledger.py"
 
 
-def run(*args: str, cwd: str | Path | None = None) -> subprocess.CompletedProcess[str]:
+def run_ledger(*args: str, working_directory: str | Path | None = None) -> subprocess.CompletedProcess[str]:
     """Run ledger.py with *args*."""
-    return subprocess.run([sys.executable, str(LEDGER), *args], capture_output=True, text=True, cwd=cwd)
+    return subprocess.run([sys.executable, str(LEDGER), *args], capture_output=True, text=True, cwd=working_directory)
 
 
 def test_help_prints_usage_and_writes_nothing(tmp_path: Path) -> None:
-    for arg in ("--help", "-h"):
-        r = run(arg, cwd=tmp_path)
-        assert r.returncode == 0, r.stderr
-        assert "Usage: python3 ledger.py <debate-folder>" in r.stdout
+    for flag in ("--help", "-h"):
+        completed = run_ledger(flag, working_directory=tmp_path)
+        assert completed.returncode == 0, completed.stderr
+        assert "Usage: python3 ledger.py <debate-folder>" in completed.stdout
     assert list(tmp_path.iterdir()) == []
 
 
 def test_no_argument_prints_usage() -> None:
-    r = run()
-    assert r.returncode == 2
-    assert "Usage:" in r.stderr
+    completed = run_ledger()
+    assert completed.returncode == 2
+    assert "Usage:" in completed.stderr
 
 
 def test_a_folder_without_evidence_is_refused(tmp_path: Path) -> None:
-    r = run(str(tmp_path))
-    assert r.returncode == 2
-    assert "not a debate folder" in r.stderr
+    completed = run_ledger(str(tmp_path))
+    assert completed.returncode == 2
+    assert "not a debate folder" in completed.stderr
     assert not (tmp_path / "ledger.md").exists()

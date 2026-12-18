@@ -13,22 +13,22 @@ HEADER = ("| ID | Priority | For | Status | Needed | Tried | Where | Effort | Fu
           "|---|---|---|---|---|---|---|---|---|\n")
 
 
-def build(root: Path, state_rows: str | None = None, language: str = "English",
-          lang: str | None = None) -> tuple[str, str]:
+def build(root: Path, state_rows: str | None = None, motion_language: str = "English",
+          report_language: str | None = None) -> tuple[str, str]:
     """Build a minimal debate folder in ``root`` and its HTML Report; return (page, printed output)."""
     (root / "agent").mkdir()
     (root / "outputs").mkdir()
-    (root / "agent" / "motion.md").write_text(f"**The bill should pass.**\n\nReport language: {language}\n", encoding="utf-8")
+    (root / "agent" / "motion.md").write_text(f"**The bill should pass.**\n\nReport language: {motion_language}\n", encoding="utf-8")
     if state_rows is not None:
         (root / "agent" / "state.md").write_text(
             f"# Debate state\n\n## Evidence Requests\n\n{HEADER}{state_rows}\n## Log\n", encoding="utf-8")
     (root / "outputs" / "report.md").write_text(REPORT, encoding="utf-8")
-    args = [sys.executable, str(SCRIPT), str(root)] + (["--lang", lang] if lang else [])
-    if lang:
-        (root / "outputs" / f"report-{lang}.md").write_text(REPORT, encoding="utf-8")
-    run = subprocess.run(args, capture_output=True, text=True, check=True)
-    page = (root / "outputs" / f"report{'-' + lang if lang else ''}.html").read_text(encoding="utf-8")
-    return page, run.stdout
+    args = [sys.executable, str(SCRIPT), str(root)] + (["--lang", report_language] if report_language else [])
+    if report_language:
+        (root / "outputs" / f"report-{report_language}.md").write_text(REPORT, encoding="utf-8")
+    completed = subprocess.run(args, capture_output=True, text=True, check=True)
+    page = (root / "outputs" / f"report{'-' + report_language if report_language else ''}.html").read_text(encoding="utf-8")
+    return page, completed.stdout
 
 
 ROWS = ("| R-CON-C-2 | critical | CON-C-4 | open | Ministry costing of Arts 27-36 "
@@ -40,7 +40,7 @@ ROWS = ("| R-CON-C-2 | critical | CON-C-4 | open | Ministry costing of Arts 27-3
 
 
 def test_unmet_requests_are_listed_on_the_glance_tab(tmp_path: Path) -> None:
-    page, out = build(tmp_path, ROWS)
+    page, printed = build(tmp_path, ROWS)
     glance = page[page.index('id="panel-record"'):]
     block = glance[glance.index('id="requests"'):]
     for text in ("Evidence the debate could not get", "R-CON-C-2", "R-PRO-D-3", "R-CON-D-4", "CON-C-4",
@@ -51,7 +51,7 @@ def test_unmet_requests_are_listed_on_the_glance_tab(tmp_path: Path) -> None:
     assert block.index("R-CON-C-2") < block.index("R-PRO-D-3")  # open before partial
     assert "R-PRO-B-2" not in block  # fulfilled
     assert "surs-table.txt" not in block  # the cached path is not shown
-    assert "REQUEST" not in out
+    assert "REQUEST" not in printed
 
 
 def test_every_request_met_says_so(tmp_path: Path) -> None:
@@ -60,9 +60,9 @@ def test_every_request_met_says_so(tmp_path: Path) -> None:
 
 
 def test_no_state_file_builds_without_the_block(tmp_path: Path) -> None:
-    page, out = build(tmp_path, None)
+    page, printed = build(tmp_path, None)
     assert 'id="requests"' not in page
-    assert "REQUEST" not in out
+    assert "REQUEST" not in printed
 
 
 def test_state_file_without_a_requests_table_builds_without_the_block(tmp_path: Path) -> None:
@@ -76,12 +76,12 @@ def test_state_file_without_a_requests_table_builds_without_the_block(tmp_path: 
 
 
 def test_unknown_status_prints_a_request_problem(tmp_path: Path) -> None:
-    _, out = build(tmp_path, "| R-CON-A-9 | critical | CON-A-1 | waiting | x | | | | |\n")
-    assert [ln for ln in out.splitlines() if ln.startswith("REQUEST")] == [
+    _, printed = build(tmp_path, "| R-CON-A-9 | critical | CON-A-1 | waiting | x | | | | |\n")
+    assert [line for line in printed.splitlines() if line.startswith("REQUEST")] == [
         "REQUEST R-CON-A-9: status 'waiting' is not one of open, partial, fulfilled, unavailable; shown as open"]
 
 
 def test_slovenian_report_has_translated_labels(tmp_path: Path) -> None:
-    page, _ = build(tmp_path, ROWS, language="Slovenian")
+    page, _ = build(tmp_path, ROWS, motion_language="Slovenian")
     assert "Dokazi, ki jih razprava ni dobila" in page
     assert "Evidence the debate could not get" not in page
