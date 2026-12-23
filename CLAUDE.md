@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues and specs are tracked in GitHub Issues, using the `gh` CLI. Read one with `gh issue view <n> --json title,body,labels,comments --jq '{title, body, labels: [.labels[].name], comments: [.comments[].body]}'`. Everything else: `docs/agents/issue-tracker.md`.
+Issues and PRs live in the private Forgejo project `jprevc/debate-skill`, used through the `fj` CLI. Read an issue with `fj issue view <n>` and `fj issue view <n> comments`. Everything else: `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
