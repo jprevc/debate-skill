@@ -171,14 +171,14 @@ class Debate:
             (self.agent / "evidence" / f"{evidence_id}.md").write_text(evidence_file(evidence_id, added_by, result), encoding="utf-8")
         (self.outputs / "report.md").write_text("# Should the act enter into force?\n\n## 1. Summary\n\nText.\n", encoding="utf-8")
 
-    def confrontation(self, text: str, language: str | None = None) -> None:
+    def confrontation(self, text: str, *, language: str | None = None) -> None:
         (self.outputs / f"confrontation{'-' + language if language else ''}.md").write_text(text, encoding="utf-8")
 
     def ledger(self) -> list[str]:
         ledger_output = subprocess.run([sys.executable, str(SCRIPTS / "ledger.py"), str(self.root)], capture_output=True, text=True, check=True).stdout
         return [line for line in ledger_output.splitlines() if line.startswith("CONFRONTATION")]
 
-    def html(self, language: str | None = None) -> str:
+    def html(self, *, language: str | None = None) -> str:
         args = ["uv", "run", "--quiet", "--script", str(SCRIPTS / "report_html.py"), str(self.root)] + (["--lang", language] if language else [])
         subprocess.run(args, capture_output=True, text=True, check=True)
         return (self.outputs / f"report{'-' + language if language else ''}.html").read_text(encoding="utf-8")
@@ -347,7 +347,7 @@ def test_the_translated_report_shows_the_translated_confrontation(debate: Debate
     (debate.outputs / "report-sl.md").write_text("# Ali naj zakon začne veljati?\n\n## 1. Povzetek\n\nBesedilo.\n", encoding="utf-8")
     debate.confrontation(GOOD)
     debate.confrontation(SLOVENIAN, language="sl")
-    page = debate.html("sl")
+    page = debate.html(language="sl")
     assert '<a href="#confrontation">Soočenje</a>' in page
     assert ">Stroški</h3>" in page and "Za · Uvodni nastop" in page and "Ni prikazano" in page
 

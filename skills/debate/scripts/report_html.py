@@ -1145,8 +1145,8 @@ def main() -> None:
     folder, output_folder = layout(Path(args[0]))
     EVIDENCE_FOLDER = urllib.parse.quote(os.path.relpath(folder / "evidence", output_folder))
     suffix = f"-{lang}" if lang else ""
-    pick_file = lambda name, extension, directory=folder: directory / f"{name}{suffix}{extension}" if (directory / f"{name}{suffix}{extension}").exists() else directory / f"{name}{extension}"  # noqa: E731
-    report_path = pick_file("report", ".md", output_folder)
+    pick_file = lambda name, extension, *, directory=folder: directory / f"{name}{suffix}{extension}" if (directory / f"{name}{suffix}{extension}").exists() else directory / f"{name}{extension}"  # noqa: E731
+    report_path = pick_file("report", ".md", directory=output_folder)
     if lang and report_path.name == "report.md":
         print(f"report-{lang}.md missing in {output_folder}")
         return

@@ -22,13 +22,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "debate"
 import evidence  # noqa: E402
 
 
-def build_work(type_: str = "article", venue_type: str = "journal", retracted: bool = False,
+def build_work(*, type_: str = "article", venue_type: str = "journal", retracted: bool = False,
          locations: Sequence[dict[str, object]] = ()) -> dict[str, object]:
     return {"type": type_, "is_retracted": retracted,
             "primary_location": {"source": {"type": venue_type}}, "locations": list(locations)}
 
 
-def build_location(url: str, version: str, open_access: bool = True, venue_type: str = "repository",
+def build_location(url: str, version: str, *, open_access: bool = True, venue_type: str = "repository",
         pdf_url: str | None = None) -> dict[str, object]:
     return {"landing_page_url": url, "pdf_url": pdf_url, "version": version, "is_oa": open_access, "source": {"type": venue_type}}
 
@@ -42,7 +42,7 @@ def _run_papers_check(key: str | None) -> subprocess.CompletedProcess[str]:
 
 def test_journal_article_and_review_keep_their_type() -> None:
     assert evidence._work_kind(build_work()) == "article"
-    assert evidence._work_kind(build_work("review")) == "review"
+    assert evidence._work_kind(build_work(type_="review")) == "review"
 
 
 def test_an_article_in_a_repository_is_a_preprint() -> None:
@@ -72,7 +72,7 @@ def test_a_missing_key_is_a_warning() -> None:
     assert completed.stdout.startswith("WARNING: OPENALEX_API_KEY is not set")
 
 
-def build_http_429_error(reason: str, reset: str = "7200") -> urllib.error.HTTPError:
+def build_http_429_error(reason: str, *, reset: str = "7200") -> urllib.error.HTTPError:
     headers = email.message.Message()
     headers["Retry-After"] = "0"
     headers["X-RateLimit-Reset"] = reset

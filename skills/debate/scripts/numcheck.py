@@ -47,7 +47,7 @@ class Num:
     __slots__ = ("text", "start", "values", "scale", "is_percent")
 
     def __init__(self, text: str, start: int, values: set[tuple[Decimal, int]], scale: Decimal,
-                 is_percent: bool = False) -> None:
+                 *, is_percent: bool = False) -> None:
         """Stores the number's written text, its offset in the text, its readings, its scale and its percent flag."""
         self.text, self.start, self.values, self.scale, self.is_percent = text, start, values, scale, is_percent
 
@@ -120,7 +120,7 @@ def find_numbers(text: str, *, quantities_only: bool = True) -> list[Num]:
         # the scale word after the number, or after the end of its range ("EUR 234-257 million")
         rest = re.sub(r"^\s*[-–]\s*\d[\d.,]*", "", masked[match.end():match.end() + 30]).lstrip()
         scale = next((multiplier for scale_pattern, multiplier in SCALES if scale_pattern.match(rest)), Decimal(1))
-        found.append(Num(match["num"], match.start(), values, scale, bool(PCT_AFTER.match(rest))))
+        found.append(Num(match["num"], match.start(), values, scale, is_percent=bool(PCT_AFTER.match(rest))))
     return found
 
 

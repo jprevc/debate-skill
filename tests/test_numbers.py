@@ -16,7 +16,7 @@ sys.path.insert(0, str(SCRIPTS))
 import numcheck  # noqa: E402
 
 
-def build_evidence_file(evidence_id: str, quote: str, context: str = "", result: str = "passed") -> str:
+def build_evidence_file(evidence_id: str, quote: str, *, context: str = "", result: str = "passed") -> str:
     audit = f"\n## Audit\n\n- Result: {result}\n- Quote found: yes\n- Supports: yes\n- Cherry-picked: no\n- Source Tier: A\n"
     context_section = f"## Context\n\nBefore:\n\n> {context}\n\n" if context else ""
     return f"---\nid: {evidence_id}\nadded_by: {evidence_id.split('-')[1]}\ntitle: T\npublisher: P\nurl: https://example.org/x\n---\n\n## Quote\n\n> {quote}\n\n{context_section}{audit}"
@@ -51,7 +51,7 @@ def test_references_are_not_quantities() -> None:
 @pytest.fixture
 def prose_evidence_folder(tmp_path: Path) -> Path:
     """An evidence folder holding E-CON-001."""
-    (tmp_path / "E-CON-001.md").write_text(build_evidence_file("E-CON-001", "Strošek: 79,6 mio EUR.", "Lani 12 %."), encoding="utf-8")
+    (tmp_path / "E-CON-001.md").write_text(build_evidence_file("E-CON-001", "Strošek: 79,6 mio EUR.", context="Lani 12 %."), encoding="utf-8")
     return tmp_path
 
 
@@ -79,7 +79,7 @@ def _run_evidence(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, str(SCRIPTS / "evidence.py"), *args], capture_output=True, text=True)
 
 
-def _calc(folder: Path, formula: str, evidence_id: str = "E-PRO-006") -> subprocess.CompletedProcess[str]:
+def _calc(folder: Path, formula: str, *, evidence_id: str = "E-PRO-006") -> subprocess.CompletedProcess[str]:
     """Run ``evidence.py calc`` for *formula*."""
     return _run_evidence("calc", str(folder), formula, "--id", evidence_id, "--added-by", "PRO", "--stage", "rebuttal",
                    "--title", "Gross wage at the cap", "--method", "Net base over one minus the rate.")
@@ -227,7 +227,7 @@ def _run_numbers(folder: Path, text: str) -> subprocess.CompletedProcess[str]:
                           capture_output=True, text=True)
 
 
-def _claim(body: str, evidence_header: str = " · Evidence: E-PRO-001", claim_type: str = "Factual") -> str:
+def _claim(body: str, *, evidence_header: str = " · Evidence: E-PRO-001", claim_type: str = "Factual") -> str:
     """A case file with a factual claim (*body*) and a value claim."""
     return f"## Claims\n\n**PRO-1** · Dimension: Cost · Type: {claim_type}{evidence_header}\n{body}\n\n**PRO-2** · Dimension: Cost · Type: Value\nWe think 999 matters.\n"
 
