@@ -703,18 +703,13 @@ def build_short_report(folder: Path, outdir: Path, lang: str | None, code: str) 
     return output_path, len(shown), len(cited_evidence)
 
 
-def main(args: list[str]) -> None:
+def main(project_folder: Path, *, lang: str | None = None) -> None:
     """Writes the short report for one debate and prints the problems found and a one-line summary.
 
-    :param args: the debate folder, then optionally ``--lang <code>`` anywhere; the option is removed from the list.
-    :raises IndexError: when no folder is given, or ``--lang`` has no value.
+    :param project_folder: the project folder, its agent/ folder, or an older flat debate folder.
+    :param lang: the lowercase language code of a Translated Report to build, or None for the Report's own language.
     """
-    lang = None
-    if "--lang" in args:
-        i = args.index("--lang")
-        lang = args[i + 1].lower()
-        del args[i:i + 2]
-    folder, outdir = report_html.layout(Path(args[0]))
+    folder, outdir = report_html.layout(project_folder)
     report_html.EVIDENCE_FOLDER = urllib.parse.quote(os.path.relpath(folder / "evidence", outdir))
     _, _, report_lang = report_html.read_motion(folder, lang=lang)
     code = lang or report_html.LANG_NAMES.get(report_lang.lower(), "en" if not report_lang else None)

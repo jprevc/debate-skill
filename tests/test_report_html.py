@@ -4,6 +4,7 @@
 # dependencies = ["markdown==3.7", "pytest==9.2.0"]
 # ///
 """Tests for skills/debate/scripts/report_html.py. Run: uv run --script tests/test_report_html.py"""
+import subprocess
 import sys
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -164,6 +165,34 @@ def test_lead_paragraph_does_not_change_crux_counts_or_raise_problems() -> None:
     assert report_html.crux_map(REPORT_WITH_LEAD) == expected
     assert report_html.crux_map(REPORT_WITHOUT_LEAD) == expected
     assert report_html.problems == []
+
+
+
+SCRIPT = Path(__file__).resolve().parent.parent / "skills/debate/scripts/report_html.py"
+
+
+def run_report_script(tmp_path: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    """Runs report_html.py with the given command line from an empty folder and returns the finished process."""
+    return subprocess.run([sys.executable, str(SCRIPT), *arguments], cwd=tmp_path, capture_output=True, text=True, check=False)
+
+
+@pytest.mark.parametrize("arguments", [["--help"], ["--short", "--help"]])
+def test_help_prints_the_description_and_every_option(tmp_path: Path, arguments: list[str]) -> None:
+    completed = run_report_script(tmp_path, *arguments)
+    assert completed.returncode == 0, completed.stderr
+    assert "Build report.html from a finished debate folder." in completed.stdout
+    for option in ("folder", "--lang", "--short"):
+        assert option in completed.stdout
+    assert "missing in" not in completed.stdout
+    assert not (tmp_path / "--help").exists()
+
+
+@pytest.mark.parametrize("arguments", [[], ["--short"], [".", "--lang"]])
+def test_a_bad_command_line_is_an_argparse_error(tmp_path: Path, arguments: list[str]) -> None:
+    completed = run_report_script(tmp_path, *arguments)
+    assert completed.returncode == 2
+    assert "error:" in completed.stderr
+    assert "Traceback" not in completed.stderr
 
 
 if __name__ == "__main__":
