@@ -1197,7 +1197,7 @@ def main() -> None:
     title_match = re.match(r"^# (.+)$", report, re.M)
     title = title_match.group(1) if title_match else "Debate Report"
     cited = set(re.findall(EVIDENCE_ID_PATTERN, body + confrontation)) | {evidence_id for figure in figures for evidence_id in figure_evidence_ids(figure)}
-    evidence_data = {evidence_id: {figures_section_html: value for figures_section_html, value in evidence_by_id[evidence_id].items() if figures_section_html not in ("id", "side", "kind", "numbers", "calc_result")} for evidence_id in sorted(cited) if evidence_id in evidence_by_id}
+    evidence_data = {evidence_id: {field: value for field, value in evidence_by_id[evidence_id].items() if field not in ("id", "side", "kind", "numbers", "calc_result")} for evidence_id in sorted(cited) if evidence_id in evidence_by_id}
     figures_section_html = (f'<section id="figures"><h2>{escape_html(translate_ui("nav_figures"))}</h2><p class="lede">{escape_html(translate_ui("figures_lede"))}</p>'
            + "".join(general) + "</section>") if general else ""
     # the heading is the Report's own (neutral) title; the Motion is shown below it, labelled

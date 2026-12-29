@@ -136,8 +136,8 @@ def _run_lawdiff(lawdiff_case: Case, *extra: str) -> tuple[str, list[str]]:
 def _version_paragraph(lines: list[str], article: str, label: str) -> str:
     """The paragraph after the line starting with `label` in the block of the law's `article`."""
     start = next(i for i, line in enumerate(lines) if line.startswith(f"== {article} ZPok-2"))
-    i = next(i for i in range(start + 1, len(lines)) if lines[i].startswith(label))
-    return lines[i + 1]
+    line_index = next(i for i in range(start + 1, len(lines)) if lines[i].startswith(label))
+    return lines[line_index + 1]
 
 
 def test_a_replaced_article_shows_the_consolidated_text_before_and_the_bills_text_after(case: Case) -> None:
@@ -175,8 +175,8 @@ def test_an_article_it_cannot_apply_is_shown_as_both_full_texts(case: Case) -> N
     printed, lines = _run_lawdiff(case)
     assert "4. člen: unparsed (by 4.a člen)" in printed
     assert "3 of 4 amending articles parsed" in printed
-    i = next(i for i, line in enumerate(lines) if line.startswith("== 4. člen ZPok-2, amended by 4.a člen ZUK: unparsed"))
-    assert lines[i + 1:i + 5] == [
+    line_index = next(i for i, line in enumerate(lines) if line.startswith("== 4. člen ZPok-2, amended by 4.a člen ZUK: unparsed"))
+    assert lines[line_index + 1:line_index + 5] == [
         "current article: 4. člen ZPok-2 in force", "4. člen (stopnja) Stopnja znaša 25 % in se šteje kot dokončni davek.",
         "amending article: 4.a člen ZUK", "4.a člen V 4. členu se stavek prestavi na konec."]
 
