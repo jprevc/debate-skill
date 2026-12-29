@@ -20,7 +20,7 @@ def group(match: re.Match[str] | None, group_number: int) -> str:
     return match.group(group_number)
 
 
-def build_evidence_file(evidence_id: str, result: str = "passed", quote: str | None = None) -> str:
+def build_evidence_file(evidence_id: str, *, result: str = "passed", quote: str | None = None) -> str:
     return (f"---\nid: {evidence_id}\nadded_by: {evidence_id.split('-')[1]}\ntitle: Source of {evidence_id}\npublisher: Office\n"
             f"url: https://example.org/{evidence_id}\n---\n\n## Quote\n\n> {quote or f'Quote of {evidence_id}.'}\n\n## Audit\n\n"
             f"- Result: {result}\n- Quote found: yes\n- Supports: yes\n- Cherry-picked: no\n- Source Tier: A\n")
@@ -190,7 +190,7 @@ def site(tmp_path: Path) -> Site:
         build_evidence_file("E-PRO-001", quote="Ministrstvo ocenjuje 53 mio EUR."), encoding="utf-8")
     (agent / "evidence" / "E-CON-001.md").write_text(
         build_evidence_file("E-CON-001", quote="Ocena: 79,6 mio EUR na leto."), encoding="utf-8")
-    (agent / "evidence" / "E-CON-002.md").write_text(build_evidence_file("E-CON-002", "failed"), encoding="utf-8")
+    (agent / "evidence" / "E-CON-002.md").write_text(build_evidence_file("E-CON-002", result="failed"), encoding="utf-8")
     (agent / "figures.json").write_text(json.dumps(FIGURES), encoding="utf-8")
     (outputs_folder / "report.md").write_text(REPORT, encoding="utf-8")
     short = outputs_folder / "report-short.md"
@@ -206,7 +206,7 @@ def _run_short_report(site: Site, *extra: str) -> str:
     return completed.stdout
 
 
-def _page(site: Site, name: str = "report-short.html") -> str:
+def _page(site: Site, *, name: str = "report-short.html") -> str:
     """The text of the built page `name`."""
     return (site.root / "outputs" / name).read_text(encoding="utf-8")
 
@@ -279,4 +279,4 @@ def test_a_translation_must_mirror_the_original(site: Site) -> None:
     (site.root / "outputs" / "report-sl.md").write_text(REPORT, encoding="utf-8")
     printed = _run_short_report(site, "--lang", "sl")
     assert "SHORT report-short-sl.md: card 1 cites E-CON-001 differently from report-short.md" in printed
-    assert '<html lang="sl">' in _page(site, "report-short-sl.html")
+    assert '<html lang="sl">' in _page(site, name="report-short-sl.html")

@@ -13,7 +13,7 @@ HEADER = ("| ID | Priority | For | Status | Needed | Tried | Where | Effort | Fu
           "|---|---|---|---|---|---|---|---|---|\n")
 
 
-def build(root: Path, state_rows: str | None = None, motion_language: str = "English",
+def build(root: Path, *, state_rows: str | None = None, motion_language: str = "English",
           report_language: str | None = None) -> tuple[str, str]:
     """Build a minimal debate folder in ``root`` and its HTML Report; return (page, printed output)."""
     (root / "agent").mkdir()
@@ -40,7 +40,7 @@ ROWS = ("| R-CON-C-2 | critical | CON-C-4 | open | Ministry costing of Arts 27-3
 
 
 def test_unmet_requests_are_listed_on_the_glance_tab(tmp_path: Path) -> None:
-    page, printed = build(tmp_path, ROWS)
+    page, printed = build(tmp_path, state_rows=ROWS)
     glance = page[page.index('id="panel-record"'):]
     block = glance[glance.index('id="requests"'):]
     for text in ("Evidence the debate could not get", "R-CON-C-2", "R-PRO-D-3", "R-CON-D-4", "CON-C-4",
@@ -55,12 +55,12 @@ def test_unmet_requests_are_listed_on_the_glance_tab(tmp_path: Path) -> None:
 
 
 def test_every_request_met_says_so(tmp_path: Path) -> None:
-    page, _ = build(tmp_path, "| R-PRO-B-2 | nice-to-have | PRO-B-5 | fulfilled | tax rate | | | | evidence/files/web/rate.txt |\n")
+    page, _ = build(tmp_path, state_rows="| R-PRO-B-2 | nice-to-have | PRO-B-5 | fulfilled | tax rate | | | | evidence/files/web/rate.txt |\n")
     assert "Every Evidence Request was met." in page
 
 
 def test_no_state_file_builds_without_the_block(tmp_path: Path) -> None:
-    page, printed = build(tmp_path, None)
+    page, printed = build(tmp_path, state_rows=None)
     assert 'id="requests"' not in page
     assert "REQUEST" not in printed
 
@@ -76,12 +76,12 @@ def test_state_file_without_a_requests_table_builds_without_the_block(tmp_path: 
 
 
 def test_unknown_status_prints_a_request_problem(tmp_path: Path) -> None:
-    _, printed = build(tmp_path, "| R-CON-A-9 | critical | CON-A-1 | waiting | x | | | | |\n")
+    _, printed = build(tmp_path, state_rows="| R-CON-A-9 | critical | CON-A-1 | waiting | x | | | | |\n")
     assert [line for line in printed.splitlines() if line.startswith("REQUEST")] == [
         "REQUEST R-CON-A-9: status 'waiting' is not one of open, partial, fulfilled, unavailable; shown as open"]
 
 
 def test_slovenian_report_has_translated_labels(tmp_path: Path) -> None:
-    page, _ = build(tmp_path, ROWS, motion_language="Slovenian")
+    page, _ = build(tmp_path, state_rows=ROWS, motion_language="Slovenian")
     assert "Dokazi, ki jih razprava ni dobila" in page
     assert "Evidence the debate could not get" not in page
