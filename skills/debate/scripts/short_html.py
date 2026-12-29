@@ -413,31 +413,31 @@ def _resolve_figure(figure_id: str, where: str, *, figures: Mapping[Any, dict[st
     return figure, shown[figure_id]
 
 
-def build_short_report(folder: Path, outdir: Path, lang: str | None, code: str) -> tuple[Path, int, int] | None:
+def build_short_report(folder: Path, output_folder: Path, lang: str | None, language_code: str) -> tuple[Path, int, int] | None:
     """Write outputs/report-short[-<lang>].html; return (path, figures shown, Evidence embedded) or None."""
     global page_strings
-    page_strings = dict(INTERFACE_STRINGS.get(code, INTERFACE_STRINGS["en"]), code=code)
+    page_strings = dict(INTERFACE_STRINGS.get(language_code, INTERFACE_STRINGS["en"]), code=language_code)
     language_suffix = f"-{lang}" if lang else ""
-    short_path = outdir / f"report-short{language_suffix}.md"
+    short_path = output_folder / f"report-short{language_suffix}.md"
     if not short_path.exists():
-        print(f"{short_path.name} missing in {outdir}: write it from templates/report-short.md first")
+        print(f"{short_path.name} missing in {output_folder}: write it from templates/report-short.md first")
         return None
     short_text = short_path.read_text(encoding="utf-8")
     problems.extend(report_html.numcheck.check_prose(short_text, short_path.name, folder / "evidence"))
     short_markdown = strip_comments(short_text)
-    if lang and (outdir / "report-short.md").exists():
-        check_mirror((outdir / "report-short.md").read_text(encoding="utf-8"), short_markdown, short_path.name)
-    report_path = outdir / f"report{language_suffix}.md"
+    if lang and (output_folder / "report-short.md").exists():
+        check_mirror((output_folder / "report-short.md").read_text(encoding="utf-8"), short_markdown, short_path.name)
+    report_path = output_folder / f"report{language_suffix}.md"
     report = report_path.read_text(encoding="utf-8") if report_path.exists() else ""
     if not report:
         problems.append(f"SHORT: {report_path.name} missing; the 'More on this' panels need it")
     report_dimensions = read_report_dimensions(report)
-    has_confrontation = (outdir / f"confrontation{language_suffix}.md").exists()
+    has_confrontation = (output_folder / f"confrontation{language_suffix}.md").exists()
 
     evidence = report_html.load_evidence(folder)
     for evidence_entry in evidence.values():
         if evidence_entry["url"] and not re.match(r"[a-z][a-z0-9+.-]*:", evidence_entry["url"], re.I):
-            evidence_entry["url"] = urllib.parse.quote(os.path.relpath(folder / evidence_entry["url"], outdir))
+            evidence_entry["url"] = urllib.parse.quote(os.path.relpath(folder / evidence_entry["url"], output_folder))
     figures: dict[str, Figure] = {}
     figures_path = folder / f"figures{language_suffix}.json"
     if not figures_path.exists():
@@ -662,12 +662,12 @@ def build_short_report(folder: Path, outdir: Path, lang: str | None, code: str) 
             cited_evidence[evidence_id] = {"title": entry["title"], "publisher": entry["publisher"], "published": entry["published"], "url": entry["url"],
                        "quote": quote_text, "translation": entry["translation"][:1500], "tier": entry["tier"], "audit": entry["audit"],
                        "cherry": entry["cherry"]}
-    script_strings = dict(page_strings["drawer"], closer_pro=page_strings["closer"]["PRO"], closer_con=page_strings["closer"]["CON"], tiers=report_html.STRINGS[code]["tier_names"], dec="," if code == "sl" else ".",
-              thou="." if code == "sl" else ",", evdir=report_html.EVIDENCE_FOLDER)
+    script_strings = dict(page_strings["drawer"], closer_pro=page_strings["closer"]["PRO"], closer_con=page_strings["closer"]["CON"], tiers=report_html.STRINGS[language_code]["tier_names"], dec="," if language_code == "sl" else ".",
+              thou="." if language_code == "sl" else ",", evdir=report_html.EVIDENCE_FOLDER)
     dump_json = lambda value: json.dumps(value, ensure_ascii=False).replace("</", "<\\/")  # noqa: E731
     css = (ASSETS / "fonts.css").read_text(encoding="utf-8") + CSS
     page = f"""<!doctype html>
-<html lang="{escape_html(code)}">
+<html lang="{escape_html(language_code)}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -698,7 +698,7 @@ def build_short_report(folder: Path, outdir: Path, lang: str | None, code: str) 
 </body>
 </html>
 """
-    output_path = outdir / f"report-short{language_suffix}.html"
+    output_path = output_folder / f"report-short{language_suffix}.html"
     output_path.write_text(page, encoding="utf-8")
     return output_path, len(shown), len(cited_evidence)
 
@@ -709,15 +709,15 @@ def main(project_folder: Path, *, lang: str | None = None) -> None:
     :param project_folder: the project folder, its agent/ folder, or an older flat debate folder.
     :param lang: the lowercase language code of a Translated Report to build, or None for the Report's own language.
     """
-    folder, outdir = report_html.layout(project_folder)
-    report_html.EVIDENCE_FOLDER = urllib.parse.quote(os.path.relpath(folder / "evidence", outdir))
+    folder, output_folder = report_html.layout(project_folder)
+    report_html.EVIDENCE_FOLDER = urllib.parse.quote(os.path.relpath(folder / "evidence", output_folder))
     _, _, report_lang = report_html.read_motion(folder, lang=lang)
-    code = lang or report_html.LANG_NAMES.get(report_lang.lower(), "en" if not report_lang else None)
-    if code not in INTERFACE_STRINGS:
+    language_code = lang or report_html.LANG_NAMES.get(report_lang.lower(), "en" if not report_lang else None)
+    if language_code not in INTERFACE_STRINGS:
         problems.append(f"LANG {lang or report_lang}: no interface strings for the short report; using English")
-        code = "en"
-    report_html.UI = report_html.STRINGS.get(code, report_html.STRINGS["en"])
-    result = build_short_report(folder, outdir, lang, code)
+        language_code = "en"
+    report_html.UI = report_html.STRINGS.get(language_code, report_html.STRINGS["en"])
+    result = build_short_report(folder, output_folder, lang, language_code)
     for problem in report_html.problems + problems:
         print(problem)
     if result:
