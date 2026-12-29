@@ -6,7 +6,7 @@
 """Tests for skills/debate/scripts/report_html.py. Run: uv run --script tests/test_report_html.py"""
 import subprocess
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -177,7 +177,7 @@ def run_report_script(tmp_path: Path, *arguments: str) -> subprocess.CompletedPr
 
 
 @pytest.mark.parametrize("arguments", [["--help"], ["--short", "--help"]])
-def test_help_prints_the_description_and_every_option(tmp_path: Path, arguments: list[str]) -> None:
+def test_help_prints_the_description_and_every_option(tmp_path: Path, arguments: Iterable[str]) -> None:
     completed = run_report_script(tmp_path, *arguments)
     assert completed.returncode == 0, completed.stderr
     assert "Build report.html from a finished debate folder." in completed.stdout
@@ -188,7 +188,7 @@ def test_help_prints_the_description_and_every_option(tmp_path: Path, arguments:
 
 
 @pytest.mark.parametrize("arguments", [[], ["--short"], [".", "--lang"]])
-def test_a_bad_command_line_is_an_argparse_error(tmp_path: Path, arguments: list[str]) -> None:
+def test_a_bad_command_line_is_an_argparse_error(tmp_path: Path, arguments: Iterable[str]) -> None:
     completed = run_report_script(tmp_path, *arguments)
     assert completed.returncode == 2
     assert "error:" in completed.stderr

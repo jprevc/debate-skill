@@ -39,7 +39,7 @@ Prints problems one per line, like ledger.py:
   LANG     the Report language has no interface strings; English is used
   REQUEST  an Evidence Request in state.md has a status other than open, partial,
            fulfilled or unavailable; it is shown as open
-Exit code 0 always.
+Exit code 0 whatever problems are found; 2 (an argparse error) for a bad command line.
 """
 import argparse
 import html

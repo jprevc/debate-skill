@@ -15,7 +15,7 @@ Prints problems one per line, like report_html.py:
   NUMBER   a sentence states a number that none of the Evidence it cites contains (see report_html.py)
   BALANCE  one Side gets more than twice the words of the other in a card, or more Exchange turns
   FIGURE   a figure the short report shows is malformed (the checks of report_html.py)
-Exit code 0 always.
+Exit code 0 whatever problems are found; 2 (an argparse error in report_html.py) for a bad command line.
 """
 from __future__ import annotations
 
