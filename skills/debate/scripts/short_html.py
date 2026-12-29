@@ -15,7 +15,7 @@ Prints problems one per line, like report_html.py:
   NUMBER   a sentence states a number that none of the Evidence it cites contains (see report_html.py)
   BALANCE  one Side gets more than twice the words of the other in a card, or more Exchange turns
   FIGURE   a figure the short report shows is malformed (the checks of report_html.py)
-Exit code 0 always.
+Exit code 0 whatever problems are found; 2 (an argparse error in report_html.py) for a bad command line.
 """
 from __future__ import annotations
 
@@ -703,18 +703,13 @@ def build_short_report(folder: Path, output_folder: Path, lang: str | None, lang
     return output_path, len(shown), len(cited_evidence)
 
 
-def main(args: list[str]) -> None:
+def main(project_folder: Path, *, lang: str | None = None) -> None:
     """Writes the short report for one debate and prints the problems found and a one-line summary.
 
-    :param args: the debate folder, then optionally ``--lang <code>`` anywhere; the option is removed from the list.
-    :raises IndexError: when no folder is given, or ``--lang`` has no value.
+    :param project_folder: the project folder, its agent/ folder, or an older flat debate folder.
+    :param lang: the lowercase language code of a Translated Report to build, or None for the Report's own language.
     """
-    lang = None
-    if "--lang" in args:
-        lang_index = args.index("--lang")
-        lang = args[lang_index + 1].lower()
-        del args[lang_index:lang_index + 2]
-    folder, output_folder = report_html.layout(Path(args[0]))
+    folder, output_folder = report_html.layout(project_folder)
     report_html.EVIDENCE_FOLDER = urllib.parse.quote(os.path.relpath(folder / "evidence", output_folder))
     _, _, report_lang = report_html.read_motion(folder, lang=lang)
     language_code = lang or report_html.LANG_NAMES.get(report_lang.lower(), "en" if not report_lang else None)

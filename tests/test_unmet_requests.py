@@ -14,7 +14,7 @@ HEADER = ("| ID | Priority | For | Status | Needed | Tried | Where | Effort | Fu
           "|---|---|---|---|---|---|---|---|---|\n")
 
 
-def build_state_text(rows: str, header: str = HEADER) -> str:
+def build_state_text(rows: str, *, header: str = HEADER) -> str:
     return f"# Debate state\n\n## Evidence Requests\n\n{header}{rows}\n<!-- comment -->\n\n## Log\n\n- something\n"
 
 

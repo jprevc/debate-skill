@@ -5,8 +5,6 @@
 # ///
 """Build report.html from a finished debate folder.
 
-Usage: uv run --script report_html.py <project-folder> [--lang <code>] [--short]
-
 --short builds the Short Report instead (scripts/short_html.py; outputs/report-short.md → report-short.html).
 
 The project folder holds sources/ (the user's files), agent/ (the debate record) and
@@ -41,8 +39,9 @@ Prints problems one per line, like ledger.py:
   LANG     the Report language has no interface strings; English is used
   REQUEST  an Evidence Request in state.md has a status other than open, partial,
            fulfilled or unavailable; it is shown as open
-Exit code 0 always.
+Exit code 0 whatever problems are found; 2 (an argparse error) for a bad command line.
 """
+import argparse
 import html
 import json
 import math
@@ -1131,22 +1130,21 @@ def layout(project_folder: Path) -> tuple[Path, Path]:
 def main() -> None:
     """Builds the HTML report for a debate folder from the command line arguments, or the Short Report with `--short`."""
     global UI, EVIDENCE_FOLDER
-    args = sys.argv[1:]
-    if "--short" in args:  # the Short Report has its own builder
-        args.remove("--short")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("folder", type=Path, help="the project folder, or its agent/ folder")
+    parser.add_argument("--lang", type=str.lower, metavar="CODE", help="language code of a Translated Report to build, such as sl (default: the Report's own language)")
+    parser.add_argument("--short", action="store_true", help="build the Short Report (outputs/report-short.md) instead of the Report")
+    arguments = parser.parse_args()
+    lang: str | None = arguments.lang
+    if arguments.short:  # the Short Report has its own builder
         import short_html
-        short_html.main(args)
+        short_html.main(arguments.folder, lang=lang)
         return
-    lang = None
-    if "--lang" in args:
-        lang_index = args.index("--lang")
-        lang = args[lang_index + 1].lower()
-        del args[lang_index:lang_index + 2]
-    folder, output_folder = layout(Path(args[0]))
+    folder, output_folder = layout(arguments.folder)
     EVIDENCE_FOLDER = urllib.parse.quote(os.path.relpath(folder / "evidence", output_folder))
     suffix = f"-{lang}" if lang else ""
-    pick_file = lambda name, extension, directory=folder: directory / f"{name}{suffix}{extension}" if (directory / f"{name}{suffix}{extension}").exists() else directory / f"{name}{extension}"  # noqa: E731
-    report_path = pick_file("report", ".md", output_folder)
+    pick_file = lambda name, extension, *, directory=folder: directory / f"{name}{suffix}{extension}" if (directory / f"{name}{suffix}{extension}").exists() else directory / f"{name}{extension}"  # noqa: E731
+    report_path = pick_file("report", ".md", directory=output_folder)
     if lang and report_path.name == "report.md":
         print(f"report-{lang}.md missing in {output_folder}")
         return

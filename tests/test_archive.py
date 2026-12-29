@@ -36,7 +36,7 @@ SNAPSHOT = f"http://web.archive.org/web/20260501083000/{URL}"
 class FakeWeb:
     """The live site (up or down) and the Wayback Machine, behind evidence._download and evidence._save_page_now."""
 
-    def __init__(self, site_up: bool = True, archived: bytes | None = PAGE, saves: bool = True, gone: bool = False,
+    def __init__(self, *, site_up: bool = True, archived: bytes | None = PAGE, saves: bool = True, gone: bool = False,
                  capture_status: str = "200") -> None:
         self.site_up, self.archived, self.saves = site_up, archived, saves
         self.calls: list[str] = []
@@ -90,13 +90,13 @@ def _run_command(folder: Path, command: Callable[[mock.Mock], None], web: FakeWe
     return output.getvalue()
 
 
-def _fetch(folder: Path, web: FakeWeb, archive: bool = False) -> str:
+def _fetch(folder: Path, web: FakeWeb, *, archive: bool = False) -> str:
     """Run ``fetch`` for URL and return its output."""
     return _run_command(folder, evidence.cmd_fetch, web, url=URL, keywords=[], refresh=False, render=False,
                     archive=archive, max=8)
 
 
-def _quote(folder: Path, web: FakeWeb, source_file: Path, evidence_id: str = "E-PRO-001") -> tuple[str, str]:
+def _quote(folder: Path, web: FakeWeb, source_file: Path, *, evidence_id: str = "E-PRO-001") -> tuple[str, str]:
     """Run ``quote`` and return the Evidence file's text and the command's output."""
     output = _run_command(folder, evidence.cmd_quote, web, file=str(source_file), range="2-2", id=evidence_id, added_by="PRO",
                    stage="opening", title="Analysis", author="unknown", publisher="Fiscal Council",
@@ -227,8 +227,8 @@ def test_off_by_default_nothing_is_sent_to_the_archive(cached: Path) -> None:
 def test_on_each_quoted_page_is_snapshot_once_and_recorded(cached: Path) -> None:
     web = FakeWeb()
     with mock.patch.dict(os.environ, {"EVIDENCE_ARCHIVE": "1"}):
-        first, _ = _quote(cached, web, _cached_file(cached), "E-PRO-001")
-        second, _ = _quote(cached, web, _cached_file(cached), "E-PRO-002")
+        first, _ = _quote(cached, web, _cached_file(cached), evidence_id="E-PRO-001")
+        second, _ = _quote(cached, web, _cached_file(cached), evidence_id="E-PRO-002")
     snapshot_line = f"archive_url: https://web.archive.org/web/20261125101500/{URL}\n"
     assert snapshot_line in first
     assert snapshot_line in second

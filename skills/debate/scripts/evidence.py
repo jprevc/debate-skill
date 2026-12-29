@@ -1123,7 +1123,7 @@ def _parse_at_phrases(specs: Iterable[str]) -> dict[tuple[str, str], list[str]]:
     return phrases_by_operand
 
 
-def _calc_passages(text: str, value: decimal.Decimal, phrase: str | None = None) -> list[str]:
+def _calc_passages(text: str, value: decimal.Decimal, *, phrase: str | None = None) -> list[str]:
     """The passages of an Evidence file's text where the value stands, nearest to the phrase first (only those
     within AT_WINDOW)."""
     import numcheck
@@ -1166,7 +1166,7 @@ def _calc_inputs(folder: Path, operands: Sequence[tuple[str, str]],
         phrases = phrases_by_operand.get((evidence_id, value_text))
         if phrases:
             for phrase in phrases:
-                hits = _calc_passages(text, value, phrase)
+                hits = _calc_passages(text, value, phrase=phrase)
                 if hits:
                     found.append((evidence_id, value_text, hits[0]))
                 else:
